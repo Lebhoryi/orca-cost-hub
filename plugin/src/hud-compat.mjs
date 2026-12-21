@@ -1,6 +1,8 @@
 import { createServer } from 'node:http'
 import { HOST, PORT as COST_PORT } from './service.mjs'
 import { INLINE_PORT } from './inline-server.mjs'
+import { getAgyHudPayload } from './agy.mjs'
+import { loadConfig } from './collector.mjs'
 
 export const HUD_PORT = 47823
 const CACHE_TTL_MS = 600
@@ -81,7 +83,7 @@ export function buildHudPayload(sessionId, costReport, usageMetric) {
       id: String(turn.id ?? `ts:${ts}`),
       ts,
       ...(endTs ? { endTs } : {}),
-      snippet: '',
+      snippet: typeof turn.snippet === 'string' ? turn.snippet : '',
       text: `cost ${fmtMoney(turn.costCny)}`,
       tooltip
     }
@@ -153,14 +155,23 @@ export function makeHudCompatServer(key) {
         headers: { 'Content-Type': 'application/json', 'X-Cost-Meter': key },
         body: JSON.stringify({ keys: [agentKey] })
       }),
+      // inline-server expects a raw JSON array of keys and returns a matching array.
       fetchJson(`http://${HOST}:${INLINE_PORT}/v1/usage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Inline-Usage': key },
-        body: JSON.stringify({ keys: [agentKey] })
+        body: JSON.stringify([agentKey])
       })
     ]).then(([costReport, usageReport]) => {
-      const usageMetric = usageReport?.metrics?.[agentKey] ?? null
-      const body = JSON.stringify(buildHudPayload(sessionId, costReport, usageMetric))
+      const todayCny = Number(costReport?.today?.costCny ?? 0)
+      const agyPayload = getAgyHudPayload(sessionId, loadConfig(), todayCny)
+      let payload
+      if (agyPayload) {
+        payload = agyPayload
+      } else {
+        const usageMetric = Array.isArray(usageReport) ? usageReport[0] : null
+        payload = buildHudPayload(sessionId, costReport, usageMetric)
+      }
+      const body = JSON.stringify(payload)
       if (cache.size > 64) cache.clear()
       cache.set(sessionId, { at: Date.now(), body })
       res.writeHead(200, headers)

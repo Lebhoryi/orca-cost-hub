@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { scanRecentTurns, createFileScanCache } from './live-usage/scanner.mjs'
 import { DEFAULT_CONFIG } from './pricing.mjs'
 import { DATA_DIR, CONFIG_PATH, platformAppDataDir } from './local-key.mjs'
+import { scanAgyRawTurns } from './agy.mjs'
 
 export const LOCAL_KEY_DIR = DATA_DIR
 export { CONFIG_PATH }
@@ -216,7 +217,9 @@ export function collectRawData(options = {}) {
   const bindingsResult = options.bindings
     ? { stamp: 'custom', rows: options.bindings }
     : readBindings()
-  const fingerprint = `${scanned.fingerprint ?? ''}|${bindingsResult.stamp}|${JSON.stringify(config)}`
+  const agyTurns = options.home ? [] : scanAgyRawTurns(config)
+  const agyStamp = agyTurns.length ? `${agyTurns.length}:${agyTurns[agyTurns.length - 1]?.endedAt ?? 0}` : '0'
+  const fingerprint = `${scanned.fingerprint ?? ''}|${bindingsResult.stamp}|${agyStamp}|${JSON.stringify(config)}`
   if (options.cached && options.cached.fingerprint === fingerprint) return options.cached
   const bindings = bindingIndex(bindingsResult.rows)
   const aliasCache = new Map()
@@ -236,5 +239,6 @@ export function collectRawData(options = {}) {
       keys
     }
   })
+  for (const turn of agyTurns) rawTurns.push(turn)
   return { now, config, rawTurns, fingerprint }
 }

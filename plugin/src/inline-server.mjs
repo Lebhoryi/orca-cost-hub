@@ -100,7 +100,7 @@ function providerFamily(provider) {
 function sample() {
   if (!index || Date.now() - lastScan >= 1350) {
     const scanned = scanRecentTurns({
-      cache, maxRecentTurns: 2400, maxFilesPerProvider: 24, maxTailBytes: 1024 * 1024
+      cache, maxRecentTurns: 4000, maxFilesPerProvider: 64, maxTailBytes: 1024 * 1024
     })
     const stamp = dbStamp()
     const fingerprint = `${scanned.fingerprint ?? ''}|${stamp}`
