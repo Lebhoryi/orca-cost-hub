@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureLocalKey, HOST, PORT, SERVICE_VERSION } from './service.mjs'
 import { makeUsageServer, refreshRemote, INLINE_PORT } from './inline-server.mjs'
+import { makeHudCompatServer, HUD_PORT } from './hud-compat.mjs'
 
 export { makeServer, PORT, HOST } from './service.mjs'
 export { makeUsageServer } from './inline-server.mjs'
@@ -16,6 +17,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 let activeTimer = null
 let remoteTimer = null
 let inlineServer = null
+let hudCompatServer = null
 let lastSpawnAt = 0
 let ensuredOnce = false
 
@@ -147,6 +149,23 @@ function startInlineServer(orca) {
   })
 }
 
+function startHudCompatServer(orca) {
+  if (hudCompatServer) return
+  try {
+    const key = ensureLocalKey()
+    const server = makeHudCompatServer(key)
+    server.once('error', error => {
+      orca.log?.(`[usage-suite] hud compat server failed on ${HUD_PORT}: ${error?.code || error?.message || String(error)}`)
+    })
+    server.listen(HUD_PORT, '127.0.0.1', () => {
+      hudCompatServer = server
+      orca.log?.(`[usage-suite] hud compat server listening on 127.0.0.1:${HUD_PORT}`)
+    })
+  } catch (error) {
+    orca.log?.(`[usage-suite] hud compat init failed: ${error?.message || String(error)}`)
+  }
+}
+
 export default async function activate(orca) {
   const costHealth = async (visible, text, tooltip, tone = 'neutral') => {
     try {
@@ -197,6 +216,7 @@ export default async function activate(orca) {
 
   // Start both halves independently so one failing never hides the other.
   void startInlineServer(orca)
+  startHudCompatServer(orca)
 
   try {
     key = ensureLocalKey()
@@ -254,6 +274,11 @@ export function deactivate() {
     inlineServer.close()
     inlineServer.closeAllConnections?.()
     inlineServer = null
+  }
+  if (hudCompatServer) {
+    hudCompatServer.close()
+    hudCompatServer.closeAllConnections?.()
+    hudCompatServer = null
   }
   // The detached loopback cost service intentionally stays alive so renderer
   // rows survive an Orca worker recycle. It watches the Orca main process and
