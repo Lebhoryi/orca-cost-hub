@@ -16,6 +16,11 @@
   - 都需要本机 `local.key` 与严格 Host / Origin 校验
 - **远程主机（可选）**：在配置里填写 `remoteHosts` 可拉取其他机器上的会话统计
 
+## 计费口径
+
+- **DeepSeek**：严格按 [DeepSeek 官方价目](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)（CNY / 百万 tokens）计算：`deepseek-flash` 缓存命中 0.02、缓存未命中 1、输出 4；`deepseek-v4-pro` 缓存命中 0.15、缓存未命中 4.5、输出 13.5。高峰时段（北京时间周一至周五 09:00–12:00、14:00–18:00）为 2 倍，其余时段（含周末）为空闲价；带日期/渠道后缀及旧模型别名会自动归入 Flash / Pro 官方价。
+- **其他模型**：优先使用 LynGPT 人民币价目，否则使用官方 USD 价目；`config.json` 中的 `providerMultipliers` / `modelMultipliers` 可再叠加倍率。
+
 ## 目录结构
 
 | 路径 | 说明 |
@@ -62,6 +67,7 @@ node setup.mjs check
 - 聚合按 key 建索引、复用去重/排序结果，报表按数据指纹与日期缓存（`aggregate.mjs`、`service.mjs`）
 - 配置、SQLite 绑定查询、绑定索引、会话别名缓存（`collector.mjs`）
 - 日志目录发现缓存 + `fs.watch` 监听 + 15 秒兜底全量扫描，目录无变化时跳过重复遍历/stat（`live-usage/scanner.mjs`）
+- 扫描结果指纹缓存：日志文件与 sidecar 状态都未变化时直接返回上次结果，跳过全部解析/去重/排序（热扫描约 1–2 ms）
 - 速度/命中服务缓存 SQLite 绑定行并复用未变化的索引（`inline-server.mjs`、`inline-binding.mjs`）
 - 界面侧缓存会话 turn 列表与聊天根节点 key，减少重复 DOM/React 查找（`renderer.js`）
 

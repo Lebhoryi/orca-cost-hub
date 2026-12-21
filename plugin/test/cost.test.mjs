@@ -6,7 +6,7 @@ import { buildPromptTurns, buildReport } from '../src/aggregate.mjs'
 import { validateKeys, KEY_PATTERN } from '../src/protocol.mjs'
 import { makeServer, formatStatus } from '../src/worker.mjs'
 import { collectRawData } from '../src/collector.mjs'
-import { parseHermesLines } from '../src/live-usage/scanner.mjs'
+import { parseDshLines, parseHermesLines } from '../src/live-usage/scanner.mjs'
 
 const KEY = 'a'.repeat(64)
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -52,6 +52,56 @@ test('prices deepseek-flash with UTC peak windows and Beijing weekends', () => {
   const unpriced = priceTurn({ model: 'unknown-model', provider: 'somewhere', inputTokens: 100, outputTokens: 10, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.equal(unpriced.priced, false)
   assert.equal(unpriced.costCny, 0)
+})
+
+test('prices every DeepSeek model alias with official CNY rates', () => {
+  const flashAliases = [
+    'deepseek-flash',
+    'deepseek-v4-flash',
+    'deepseek-v4-flash-vision-exp',
+    'deepseek-v4.1-flash',
+    'deepseek-v4.1-flash-1214',
+    'deepseek-v4.1-flash-uncensored',
+    'deepseek-flash-lyngpt',
+    'deepseek-chat',
+    'deepseek-reasoner'
+  ]
+  for (const model of flashAliases) {
+    const off = priceTurn({ model, provider: 'dsh', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+    const peak = priceTurn({ model, provider: 'dsh', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+    assert.equal(off.priced, true, model)
+    assert.ok(Math.abs(off.costCny - (0.02 + 1 + 4)) < 1e-9, model)
+    assert.ok(Math.abs(peak.costCny - 2 * (0.02 + 1 + 4)) < 1e-9, model)
+    assert.ok(Math.abs(off.costUsd - off.costCny / DEFAULT_CONFIG.exchangeRate) < 1e-9, model)
+  }
+  for (const model of ['deepseek-v4-pro', 'deepseek-v4.1-pro', 'deepseek-v4-pro-0813']) {
+    const off = priceTurn({ model, provider: 'dsh', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+    const peak = priceTurn({ model, provider: 'dsh', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+    assert.equal(off.priced, true, model)
+    assert.ok(Math.abs(off.costCny - (0.15 + 4.5 + 13.5)) < 1e-9, model)
+    assert.ok(Math.abs(peak.costCny - 2 * (0.15 + 4.5 + 13.5)) < 1e-9, model)
+  }
+})
+
+test('prices DeepSeek Harness turns when the model is nested in message.source', () => {
+  const lines = [
+    { type: 'step/start', time: '2026-12-17T02:00:00Z', data: { turn: 1, step: 1 } },
+    {
+      type: 'assistant/message',
+      time: '2026-12-17T02:00:02Z',
+      data: {
+        turn: 1,
+        step: 1,
+        message: { role: 'assistant', source: { model: 'deepseek-flash' } },
+        usage: { inputTokens: 1000, cacheReadTokens: 200, cacheWriteTokens: 0, outputTokens: 100 },
+        stream: []
+      }
+    }
+  ]
+  const turns = parseDshLines(lines, { sessionId: 's1', sourceFile: 'session.jsonl' })
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].model, 'deepseek-flash')
+  assert.equal(priceTurn(turns[0], DEFAULT_CONFIG).priced, true)
 })
 
 test('groups Pi tool-use calls into one reply and aggregates today/session/breakdown', () => {

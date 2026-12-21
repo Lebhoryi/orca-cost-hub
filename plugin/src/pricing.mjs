@@ -79,14 +79,24 @@ const USD_PRICES = {
   'gemini-2.5-flash': { input: 0.3, cacheRead: 0.075, cacheWrite: 0.3, output: 2.5 },
   grok: { input: 3, cacheRead: 0.75, cacheWrite: 3, output: 15 }
 }
-// DeepSeek official CNY prices per 1M tokens (api-docs.deepseek.com/zh-cn/quick_start/pricing, checked 2026-12-17).
-// Off-peak rates; peak is exactly 2x. Legacy flash names are billed at the Flash rate.
+// DeepSeek official CNY prices per 1M tokens (api-docs.deepseek.com/zh-cn/quick_start/pricing, checked 2026-12-21).
+// Off-peak rates; peak is exactly 2x. Off-peak is half of peak:
+//   deepseek-flash: cache hit 0.02, cache miss 1, output 4
+//   deepseek-v4-pro: cache hit 0.15, cache miss 4.5, output 13.5
+// Legacy/aliased names (deepseek-v4-flash, deepseek-v4-flash-vision-exp, dated versions, provider suffixes)
+// and the former deepseek-chat/deepseek-reasoner names are billed at the Flash rate.
 const DEEPSEEK_PRICES = {
   flash: { cacheRead: 0.02, cacheMiss: 1, output: 4 },
-  'v4-pro': { cacheRead: 0.15, cacheMiss: 4.5, output: 13.5 }
+  pro: { cacheRead: 0.15, cacheMiss: 4.5, output: 13.5 }
 }
-const DEEPSEEK_FLASH = new Set(['deepseek-flash', 'deepseek-v4.1-flash', 'deepseek-v4-flash'])
-const DEEPSEEK_PRO = new Set(['deepseek-v4-pro', 'deepseek-v4.1-pro'])
+
+function deepseekTier(name) {
+  if (!name.includes('deepseek')) return null
+  if (/(?:^|[-_.])pro(?:[-_.]|$)/.test(name)) return 'pro'
+  if (/(?:^|[-_.])flash(?:[-_.]|$)/.test(name)) return 'flash'
+  if (/^deepseek-(?:chat|reasoner)(?:[-_.]|$)/.test(name)) return 'flash'
+  return null
+}
 const TOKENS = ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning']
 
 export function emptyTokens() { return Object.fromEntries(TOKENS.map(k => [k, 0])) }
@@ -111,8 +121,8 @@ function findModelPrice(ordered, name) {
 const priceCache = new Map()
 
 function computePriceFor(name) {
-  if (DEEPSEEK_FLASH.has(name)) return { currency: 'CNY', tiers: null, deepseek: DEEPSEEK_PRICES.flash }
-  if (DEEPSEEK_PRO.has(name)) return { currency: 'CNY', tiers: null, deepseek: DEEPSEEK_PRICES['v4-pro'] }
+  const deepseek = deepseekTier(name)
+  if (deepseek) return { currency: 'CNY', tiers: null, deepseek: DEEPSEEK_PRICES[deepseek] }
   const lyngpt = findModelPrice(LYNGPT_CNY_ORDERED, name)
   if (lyngpt) return { currency: 'CNY', tiers: lyngpt }
   if (name === 'gpt-6.3-astra' || name.includes('gpt-6.3-astra')) return { currency: 'USD', tiers: USD_PRICES['gpt-6.3-astra'], long: { input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 } }

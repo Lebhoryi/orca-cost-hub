@@ -23,6 +23,7 @@ const MAX_ENTRIES_PER_DIR = 250
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 const DISCOVERY_FALLBACK_MS = 15_000
 const discoveryStates = new WeakMap()
+const scanResultStates = new WeakMap()
 
 function discoveryStatesFor(cache) {
   let states = discoveryStates.get(cache)
@@ -1115,6 +1116,12 @@ export function parseDshLines(lines, meta = {}) {
 
     if (typeof data.model === 'string' && data.model) {
       lastModel = data.model
+    } else {
+      const nestedModel =
+        data.header?.config?.model ??
+        data.message?.source?.model ??
+        data.message?.source?.replayState?.response?.model
+      if (typeof nestedModel === 'string' && nestedModel) lastModel = nestedModel
     }
 
     const key = `${String(data.turn)}:${String(data.step)}`
@@ -1153,11 +1160,19 @@ export function parseDshLines(lines, meta = {}) {
     if (existing && existing.seq > seq) {
       continue
     }
+    const messageModel =
+      data.message?.source?.model ??
+      data.message?.source?.replayState?.response?.model
     steps.set(key, {
       key,
       seq,
       turnId: data.turn !== undefined && data.turn !== null ? String(data.turn) : null,
-      model: typeof data.model === 'string' && data.model ? data.model : lastModel,
+      model:
+        typeof data.model === 'string' && data.model
+          ? data.model
+          : typeof messageModel === 'string' && messageModel
+            ? messageModel
+            : lastModel,
       inputTokens: asNonNegativeNumber(usage.inputTokens),
       cacheReadTokens: asNonNegativeNumber(usage.cacheReadTokens),
       cacheWriteTokens: asNonNegativeNumber(usage.cacheWriteTokens),
@@ -1489,6 +1504,78 @@ export function createFileScanCache() {
   return new Map()
 }
 
+function quickDiscoveryCandidates(cache, rootDir, cacheKey, maxDepth, maxFiles) {
+  if (!cache || typeof cache !== 'object') return null
+  if (!existsSync(rootDir)) return []
+  const states = discoveryStates.get(cache)
+  if (!states) return null
+  const state = states.get(`${cacheKey}:${maxDepth}:${maxFiles}:${MAX_ENTRIES_PER_DIR}`)
+  if (!state || !state.watcher || state.dirty) return null
+  if (Date.now() - state.lastWalkAt >= DISCOVERY_FALLBACK_MS) return null
+  return state.candidates
+}
+
+/**
+ * Computes the scan fingerprint from cached directory discovery + tiny sidecar stats,
+ * without walking directories or parsing any session file. Returns null when any
+ * discovery entry is not safely cached (then the caller performs a full scan).
+ */
+function quickScanFingerprint(home, cache, maxFilesPerProvider) {
+  const claudeFiles = quickDiscoveryCandidates(cache, join(home, '.claude', 'projects'), 'claude', 2, maxFilesPerProvider)
+  if (!claudeFiles) return null
+  const codexSessions = quickDiscoveryCandidates(cache, join(home, '.codex', 'sessions'), 'codex', 4, maxFilesPerProvider)
+  if (!codexSessions) return null
+  const codexArchived = quickDiscoveryCandidates(
+    cache, join(home, '.codex', 'archived_sessions'), 'codex-archived', 4,
+    Math.max(2, Math.floor(maxFilesPerProvider / 2))
+  )
+  if (!codexArchived) return null
+  const piFiles = quickDiscoveryCandidates(cache, join(home, '.pi', 'agent', 'sessions'), 'pi', 2, maxFilesPerProvider)
+  if (!piFiles) return null
+  const grokFiles = quickDiscoveryCandidates(cache, join(home, '.grok', 'sessions'), 'grok', 3, maxFilesPerProvider)
+  if (!grokFiles) return null
+  const dshFiles = quickDiscoveryCandidates(cache, join(home, '.dsh', 'sessions'), 'dsh', 3, maxFilesPerProvider)
+  if (!dshFiles) return null
+  const droidFiles = quickDiscoveryCandidates(cache, join(home, '.factory', 'sessions'), 'droid', 2, maxFilesPerProvider)
+  if (!droidFiles) return null
+
+  const codexCandidates = [...codexSessions, ...codexArchived]
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .slice(0, maxFilesPerProvider)
+  const stamps = []
+  for (const file of claudeFiles) stamps.push(`claude:${file.path}:${file.mtimeMs}:${file.size}`)
+  for (const file of codexCandidates) stamps.push(`codex:${file.path}:${file.mtimeMs}:${file.size}`)
+  if (piFiles.length > 0) {
+    const samplesStat = safeStat(join(home, '.pi', 'agent', 'statusline-samples.jsonl'))
+    const samplesStamp = samplesStat ? `${samplesStat.mtimeMs}:${samplesStat.size}` : 'none'
+    for (const file of piFiles) stamps.push(`pi:${file.path}:${file.mtimeMs}:${file.size}`)
+    stamps.push(`pi-samples:${samplesStamp}`)
+  }
+  for (const file of grokFiles) {
+    const ledgerStat = safeStat(join(dirname(file.path), 'usage.json'))
+    const combinedMtime = Math.max(file.mtimeMs, ledgerStat?.mtimeMs ?? 0)
+    const combinedSize = file.size + (ledgerStat?.size ?? 0)
+    stamps.push(`grok:${file.path}:${combinedMtime}:${combinedSize}:${ledgerStat?.size ?? 0}`)
+  }
+  for (const file of dshFiles) stamps.push(`dsh:${file.path}:${file.mtimeMs}:${file.size}`)
+  for (const file of droidFiles) {
+    const base = file.path.slice(0, -'.jsonl'.length)
+    const settingsStat = safeStat(`${base}.settings.json`)
+    const combinedMtime = Math.max(file.mtimeMs, settingsStat?.mtimeMs ?? 0)
+    const combinedSize = file.size + (settingsStat?.size ?? 0)
+    stamps.push(`droid:${file.path}:${combinedMtime}:${combinedSize}:${settingsStat?.size ?? 0}`)
+  }
+  const hermesStat = safeStat(join(home, '.hermes', 'logs', 'agent.log'))
+  if (hermesStat && hermesStat.size > 0) stamps.push(`hermes:${hermesStat.mtimeMs}:${hermesStat.size}`)
+
+  const hash = createHash('sha1')
+  for (const stamp of stamps) {
+    hash.update(stamp)
+    hash.update('\n')
+  }
+  return hash.digest('hex')
+}
+
 /**
  * Scans bounded sets of recently modified session logs across local AI coding agents.
  * Returns normalized turns sorted newest-first plus aggregate summary metrics.
@@ -1500,6 +1587,22 @@ export function scanRecentTurns(options = {}) {
   const maxFilesPerProvider = Math.max(1, options.maxFilesPerProvider ?? DEFAULT_MAX_FILES_PER_PROVIDER)
   const maxTailBytes = Math.max(4096, options.maxTailBytes ?? DEFAULT_MAX_TAIL_BYTES)
   const cache = options.cache ?? createFileScanCache()
+  const scanKey = `${home}|${maxRecentTurns}|${maxFilesPerProvider}|${maxTailBytes}`
+
+  const quickFingerprint = quickScanFingerprint(home, cache, maxFilesPerProvider)
+  if (quickFingerprint) {
+    const cachedResult = scanResultStates.get(cache)?.get(scanKey)
+    if (cachedResult && cachedResult.fingerprint === quickFingerprint) {
+      return {
+        ...cachedResult.result,
+        summary: {
+          ...cachedResult.result.summary,
+          scannedAt: Date.now(),
+          scanDurationMs: Math.max(0, Date.now() - startedAt)
+        }
+      }
+    }
+  }
 
   const allTurns = []
   const detectedProviders = new Set()
@@ -1745,7 +1848,7 @@ export function scanRecentTurns(options = {}) {
   }
   const fingerprint = hash.digest('hex')
 
-  return {
+  const result = {
     turns: sorted,
     summary: {
       latestTurn: sorted[0] ?? null,
@@ -1763,4 +1866,13 @@ export function scanRecentTurns(options = {}) {
     },
     fingerprint
   }
+  if (cache && typeof cache === 'object') {
+    let states = scanResultStates.get(cache)
+    if (!states) {
+      states = new Map()
+      scanResultStates.set(cache, states)
+    }
+    states.set(scanKey, { fingerprint, result })
+  }
+  return result
 }
