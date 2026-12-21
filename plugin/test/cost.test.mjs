@@ -15,21 +15,18 @@ const THURSDAY_PEAK = Date.parse('2026-12-17T02:00:00Z') // 10:00 Beijing, UTC p
 const THURSDAY_OFFPEAK = Date.parse('2026-12-17T12:00:00Z') // 04:00–06:00 UTC gap
 const SATURDAY = Date.parse('2026-12-19T02:00:00Z') // Saturday in Beijing
 
-test('prices gpt-6.3-astra and gpt-6.1-sol with CNY rates and multipliers', () => {
+test('prices gpt-6.3-astra with official USD rates, long-context tier, and multipliers', () => {
   const short = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.equal(short.priced, true)
-  assert.ok(Math.abs(short.costCny - 0.5152) < 1e-9)
-  assert.ok(Math.abs(short.costUsd - 0.5152 / 7.2) < 1e-9)
+  assert.ok(Math.abs(short.costUsd - 0.8) < 1e-9)
+  assert.ok(Math.abs(short.costCny - 0.8 * 7.2) < 1e-9)
 
-  const full = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
-  assert.ok(Math.abs(full.costCny - (5.152 + 0.2576 + 5.152 + 25.76)) < 1e-9)
-
-  const sol = priceTurn({ model: 'gpt-6.1-sol', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
-  assert.equal(sol.priced, true)
-  assert.ok(Math.abs(sol.costCny - (15.4 + 0.91 + 15.4 + 77)) < 1e-9)
+  const long = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.ok(Math.abs(long.costUsd - (16 + 0.8 + 20 + 60)) < 1e-9)
+  assert.ok(Math.abs(long.costCny - (16 + 0.8 + 20 + 60) * 7.2) < 1e-9)
 
   const doubled = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, { ...DEFAULT_CONFIG, providerMultipliers: { pi: 2 } })
-  assert.ok(Math.abs(doubled.costCny - 1.0304) < 1e-9)
+  assert.ok(Math.abs(doubled.costUsd - 1.6) < 1e-9)
 })
 
 test('prices deepseek-flash with UTC peak windows and Beijing weekends', () => {
@@ -278,7 +275,7 @@ test('real local smoke produces consistent non-negative cost data', () => {
   assert.ok(Number.isFinite(buildReport(data.rawTurns, [], Date.now(), data.config).today.costCny))
 })
 
-test('prices Claude models with reference CNY rates (including dated ids)', () => {
+test('prices Claude models with official USD rates (including dated ids)', () => {
   const at = Date.parse('2026-12-18T12:00:00Z')
   const oneM = (model, tokens = {}) => priceTurn({
     model, provider: 'claude', inputTokens: 1_000_000, cacheReadTokens: 1_000_000,
@@ -286,12 +283,11 @@ test('prices Claude models with reference CNY rates (including dated ids)', () =
   }, DEFAULT_CONFIG)
   const opus55 = oneM('claude-opus-5-5')
   assert.equal(opus55.priced, true)
-  assert.ok(Math.abs(opus55.costCny - (7.56 + 0.385 + 7.56 + 37.8)) < 1e-9)
-  assert.ok(Math.abs(oneM('claude-opus-5-5-20260923').costCny - opus55.costCny) < 1e-9)
+  assert.ok(Math.abs(opus55.costUsd - (4 + 0.2 + 5 + 20)) < 1e-9)
+  assert.ok(Math.abs(opus55.costCny - (4 + 0.2 + 5 + 20) * 7.2) < 1e-9)
+  assert.ok(Math.abs(oneM('claude-opus-5-5-20260923').costUsd - opus55.costUsd) < 1e-9)
   const sonnet55 = oneM('claude-sonnet-5-5')
-  assert.ok(Math.abs(sonnet55.costCny - (3.78 + 0.385 + 3.78 + 18.9)) < 1e-9)
-  const sonnet46 = oneM('claude-sonnet-4-6')
-  assert.ok(Math.abs(sonnet46.costCny - (8.4 + 0.91 + 8.4 + 42)) < 1e-9)
+  assert.ok(Math.abs(sonnet55.costUsd - (2 + 0.1 + 2.5 + 10)) < 1e-9)
   const haiku55 = oneM('claude-haiku-5-5')
-  assert.ok(Math.abs(haiku55.costCny - (0.28 + 0.042 + 0.28 + 1.4)) < 1e-9)
+  assert.ok(Math.abs(haiku55.costUsd - (0.5 + 0.05 + 0.625 + 2.5)) < 1e-9)
 })

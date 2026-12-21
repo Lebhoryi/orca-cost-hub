@@ -25,7 +25,7 @@
 ## 计费口径
 
 - **DeepSeek**：严格按 [DeepSeek 官方价目](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)（CNY / 百万 tokens）计算：`deepseek-flash` 缓存命中 0.02、缓存未命中 1、输出 4；`deepseek-v4-pro` 缓存命中 0.15、缓存未命中 4.5、输出 13.5。高峰时段（北京时间周一至周五 09:00–12:00、14:00–18:00）为 2 倍，其余时段（含周末）为空闲价；带日期/渠道后缀及旧模型别名会自动归入 Flash / Pro 官方价。
-- **其他模型**：优先使用内置人民币参考价目，否则使用官方 USD 价目；`config.json` 中的 `providerMultipliers` / `modelMultipliers` 可再叠加倍率。
+- **其他模型**：默认全部按官方 USD 价目 × `exchangeRate`（默认 `7.2`）计算；`config.json` 中的 `providerMultipliers` / `modelMultipliers` 可再叠加自定义倍率。
 
 ## 目录结构
 

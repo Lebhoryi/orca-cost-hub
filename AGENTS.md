@@ -14,7 +14,7 @@
 | 渲染补丁 | macOS: `host-patch/`（`cost-hud.js` `v3.5.1`，内联注入 `app.asar`）· Windows: `setup.mjs` + `renderer.js` |
 
 代码地图：
-- 定价与节假日：`plugin/src/pricing.mjs`（DeepSeek 官方价 + `PEAK_HOLIDAYS` + 内置 CNY 参考价 + USD 兜底）
+- 定价与节假日：`plugin/src/pricing.mjs`（默认全部按官网价：DeepSeek 官方 CNY + `PEAK_HOLIDAYS` + 其他模型官方 USD × `exchangeRate`）
 - 采集与绑定：`plugin/src/collector.mjs`、`plugin/src/agy.mjs`、`plugin/src/live-usage/scanner.mjs`
 - 聚合与缓存：`plugin/src/aggregate.mjs`（`WeakMap` 基座缓存 + `dayInfo` 整数日桶缓存）
 - 服务与兼容层：`plugin/src/service.mjs`、`plugin/src/inline-server.mjs`、`plugin/src/hud-compat.mjs`、`plugin/src/worker.mjs`

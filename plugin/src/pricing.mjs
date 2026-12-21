@@ -1,56 +1,7 @@
 export const DEFAULT_CONFIG = Object.freeze({ exchangeRate: 7.2, providerMultipliers: {}, modelMultipliers: {} })
 
-// Reference CNY model pricing (CNY per 1M tokens).
-// Lists input, cached-read and output prices; cache writes use input.
-const CNY_PRICES = {
-  'claude-fable-5': { input: 28, cacheRead: 2.94, cacheWrite: 28, output: 140 },
-  'claude-fable-5-1': { input: 28, cacheRead: 0.84, cacheWrite: 28, output: 140 },
-  'claude-fable-5-2': { input: 22.4, cacheRead: 0.56, cacheWrite: 22.4, output: 112 },
-  'claude-haiku-4-5': { input: 7.7, cacheRead: 1.4, cacheWrite: 7.7, output: 38.5 },
-  'claude-haiku-5-5': { input: 0.28, cacheRead: 0.042, cacheWrite: 0.28, output: 1.4 },
-  'claude-opus-4-7': { input: 14, cacheRead: 1.54, cacheWrite: 14, output: 70 },
-  'claude-opus-4-8': { input: 14, cacheRead: 1.54, cacheWrite: 14, output: 70 },
-  'claude-opus-5': { input: 14, cacheRead: 1.54, cacheWrite: 14, output: 70 },
-  'claude-opus-5-5': { input: 7.56, cacheRead: 0.385, cacheWrite: 7.56, output: 37.8 },
-  'claude-sonnet-4-20250514': { input: 23.1, cacheRead: 2.31, cacheWrite: 23.1, output: 115.5 },
-  'claude-sonnet-4-5-20250929': { input: 38.5, cacheRead: 1.54, cacheWrite: 38.5, output: 115.5 },
-  'claude-sonnet-4-6': { input: 8.4, cacheRead: 0.91, cacheWrite: 8.4, output: 42 },
-  'claude-sonnet-5': { input: 5.6, cacheRead: 0.56, cacheWrite: 5.6, output: 28 },
-  'claude-sonnet-5-5': { input: 3.78, cacheRead: 0.385, cacheWrite: 3.78, output: 18.9 },
-  'gemini-2.5-flash': { input: 2.31, cacheRead: 0.231, cacheWrite: 2.31, output: 19.25 },
-  'gemini-2.5-pro': { input: 9.625, cacheRead: 0.9625, cacheWrite: 9.625, output: 77 },
-  'gemini-3-flash-preview': { input: 3.85, cacheRead: 0.385, cacheWrite: 3.85, output: 23.1 },
-  'gemini-3-pro-preview': { input: 15.4, cacheRead: 1.54, cacheWrite: 15.4, output: 92.4 },
-  'gemini-3.1-pro-preview': { input: 15.4, cacheRead: 1.54, cacheWrite: 15.4, output: 92.4 },
-  'gemini-3.5-flash': { input: 11.55, cacheRead: 1.155, cacheWrite: 11.55, output: 69.3 },
-  'gemini-3.6-flash': { input: 5.775, cacheRead: 0.5775, cacheWrite: 5.775, output: 28.875 },
-  'gemini-3.8-flash': { input: 5.775, cacheRead: 0.5775, cacheWrite: 5.775, output: 28.875 },
-  'gemini-4-argon': { input: 15.4, cacheRead: 0.77, cacheWrite: 15.4, output: 77 },
-  'gemini-4-hydrogen': { input: 12.6, cacheRead: 0.77, cacheWrite: 12.6, output: 63 },
-  'gemini-4-neon': { input: 25.2, cacheRead: 1.4, cacheWrite: 25.2, output: 126 },
-  'gemini-pro-orchestrator-neon': { input: 25.2, cacheRead: 1.4, cacheWrite: 25.2, output: 126 },
-  'gpt-4-turbo': { input: 140, cacheRead: 2.1, cacheWrite: 140, output: 70 },
-  'gpt-4.1': { input: 15.4, cacheRead: 3.85, cacheWrite: 15.4, output: 61.6 },
-  'gpt-5': { input: 9.625, cacheRead: 0.9625, cacheWrite: 9.625, output: 77 },
-  'gpt-5-codex': { input: 9.625, cacheRead: 0.9625, cacheWrite: 9.625, output: 77 },
-  'gpt-5-pro-2025-10-06': { input: 115.5, cacheRead: 11.55, cacheWrite: 115.5, output: 924 },
-  'gpt-5.2': { input: 13.475, cacheRead: 1.3475, cacheWrite: 13.475, output: 107.8 },
-  'gpt-5.2-codex': { input: 13.475, cacheRead: 1.3475, cacheWrite: 13.475, output: 107.8 },
-  'gpt-5.3-codex': { input: 13.475, cacheRead: 1.3475, cacheWrite: 13.475, output: 107.8 },
-  'gpt-5.4': { input: 19.25, cacheRead: 1.925, cacheWrite: 19.25, output: 115.5 },
-  'gpt-5.4-mini': { input: 5.775, cacheRead: 0.5775, cacheWrite: 5.775, output: 34.65 },
-  'gpt-5.5': { input: 38.5, cacheRead: 3.85, cacheWrite: 38.5, output: 231 },
-  'gpt-5.6': { input: 38.5, cacheRead: 4.06, cacheWrite: 38.5, output: 231 },
-  'gpt-5.6-sol': { input: 38.5, cacheRead: 4.06, cacheWrite: 38.5, output: 231 },
-  'gpt-6.1-sol': { input: 15.4, cacheRead: 0.91, cacheWrite: 15.4, output: 77 },
-  'gpt-6.3-astra': { input: 5.152, cacheRead: 0.2576, cacheWrite: 5.152, output: 25.76 },
-  'kimi-k3.1-pro': { input: 11.2077, cacheRead: 1.1214, cacheWrite: 11.2077, output: 58.625 },
-  'minimax-m4': { input: 4.78677, cacheRead: 0.287203, cacheWrite: 4.78677, output: 19.1471 },
-  'o4-mini': { input: 8.47, cacheRead: 0.847, cacheWrite: 8.47, output: 33.88 },
-}
-
-// Fallback pricing for models not listed in the CNY table (USD per 1M tokens;
-// Anthropic official checked 2026-12-18, others earlier official rates).
+// Official pricing table (USD per 1M tokens;
+// Anthropic official checked 2026-12-18, others official list rates).
 const USD_PRICES = {
   'gpt-6.3-astra': { input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40 },
   'claude-fable-5-2': { input: 8, cacheRead: 0.2, cacheWrite: 10, output: 40 },
@@ -81,7 +32,7 @@ const USD_PRICES = {
   grok: { input: 3, cacheRead: 0.75, cacheWrite: 3, output: 15 }
 }
 
-// Generic CNY fallbacks merged from orca-cost-hud (only consulted after exact CNY/USD entries).
+// Generic CNY fallbacks (only consulted when no exact official entry exists).
 const FALLBACK_CNY_PRICES = [
   [/kimi|moonshot/, { input: 4.4, cacheRead: 1.1, cacheWrite: 4.4, output: 18 }],
   [/glm|zhipu/, { input: 4.4, cacheRead: 0.8, cacheWrite: 4.4, output: 16 }],
@@ -161,7 +112,6 @@ export function isDeepseekPeak(at) {
   return (hour >= 9 && hour < 12) || (hour >= 14 && hour < 18)
 }
 
-const CNY_ORDERED = Object.entries(CNY_PRICES).sort((a, b) => b[0].length - a[0].length)
 const USD_ORDERED = Object.entries(USD_PRICES).sort((a, b) => b[0].length - a[0].length)
 
 function findModelPrice(ordered, name) {
@@ -174,8 +124,6 @@ const priceCache = new Map()
 function computePriceFor(name) {
   const deepseek = deepseekTier(name)
   if (deepseek) return { currency: 'CNY', tiers: null, deepseek: DEEPSEEK_PRICES[deepseek] }
-  const cny = findModelPrice(CNY_ORDERED, name)
-  if (cny) return { currency: 'CNY', tiers: cny }
   if (name === 'gpt-6.3-astra' || name.includes('gpt-6.3-astra')) return { currency: 'USD', tiers: USD_PRICES['gpt-6.3-astra'], long: { input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 } }
   const usd = findModelPrice(USD_ORDERED, name)
   if (usd) return { currency: 'USD', tiers: usd, long: usd.long, longThreshold: usd.longThreshold }
