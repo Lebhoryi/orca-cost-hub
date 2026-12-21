@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "id": "usage-suite",
+  "name": "Orca Usage Suite",
+  "version": "1.0.0",
+  "description": "合并 Inline Usage 与 Orca Cost Meter：在原生聊天输入框下方显示本会话输出速度、缓存命中率和本会话消费，在每条回复末尾显示逐轮费用，并在左下角状态栏显示今日本机 Agent 消费。需配套本机界面补丁。",
+  "execution": "trusted-worker",
+  "main": "src/worker.mjs",
+  "pluginApi": 1,
+  "engines": { "orca": ">=1.4.300" },
+  "contributes": {
+    "statusBarItems": [
+      { "id": "health", "icon": "gauge", "tooltip": "Orca Usage Suite 正在启动" },
+      {
+        "id": "today-cost",
+        "text": "今日 ¥—",
+        "icon": "bar-chart-3",
+        "alignment": "left",
+        "tooltip": "Orca Usage Suite · 今日本机 Agent 消费"
+      }
+    ]
+  },
+  "capabilities": []
+}

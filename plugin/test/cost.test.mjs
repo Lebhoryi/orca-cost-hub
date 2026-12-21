@@ -1,0 +1,247 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { request } from 'node:http'
+import { DEFAULT_CONFIG, isDeepseekPeak, priceTurn } from '../src/pricing.mjs'
+import { buildPromptTurns, buildReport } from '../src/aggregate.mjs'
+import { validateKeys, KEY_PATTERN } from '../src/protocol.mjs'
+import { makeServer, formatStatus } from '../src/worker.mjs'
+import { collectRawData } from '../src/collector.mjs'
+import { parseHermesLines } from '../src/live-usage/scanner.mjs'
+
+const KEY = 'a'.repeat(64)
+const U1 = '11111111-1111-4111-8111-111111111111'
+const U2 = '22222222-2222-4222-8222-222222222222'
+const THURSDAY_PEAK = Date.parse('2026-12-17T02:00:00Z') // 10:00 Beijing, UTC peak window
+const THURSDAY_OFFPEAK = Date.parse('2026-12-17T12:00:00Z') // 04:00–06:00 UTC gap
+const SATURDAY = Date.parse('2026-12-19T02:00:00Z') // Saturday in Beijing
+
+test('prices gpt-6.3-astra and gpt-6.1-sol with LynGPT CNY rates and multipliers', () => {
+  const short = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.equal(short.priced, true)
+  assert.ok(Math.abs(short.costCny - 0.5152) < 1e-9)
+  assert.ok(Math.abs(short.costUsd - 0.5152 / 7.2) < 1e-9)
+
+  const full = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.ok(Math.abs(full.costCny - (5.152 + 0.2576 + 5.152 + 25.76)) < 1e-9)
+
+  const sol = priceTurn({ model: 'gpt-6.1-sol', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.equal(sol.priced, true)
+  assert.ok(Math.abs(sol.costCny - (15.4 + 0.91 + 15.4 + 77)) < 1e-9)
+
+  const doubled = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, { ...DEFAULT_CONFIG, providerMultipliers: { lyngpt: 2 } })
+  assert.ok(Math.abs(doubled.costCny - 1.0304) < 1e-9)
+})
+
+test('prices deepseek-flash with UTC peak windows and Beijing weekends', () => {
+  assert.equal(isDeepseekPeak(THURSDAY_PEAK), true)
+  assert.equal(isDeepseekPeak(THURSDAY_OFFPEAK), false)
+  assert.equal(isDeepseekPeak(SATURDAY), false)
+
+  const peak = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+  const off = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  const weekend = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: SATURDAY }, DEFAULT_CONFIG)
+  assert.ok(Math.abs(peak.costCny - 2) < 1e-9)
+  assert.ok(Math.abs(off.costCny - 1) < 1e-9)
+  assert.ok(Math.abs(weekend.costCny - 1) < 1e-9)
+
+  const proPeak = priceTurn({ model: 'deepseek-v4-pro', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+  const proOff = priceTurn({ model: 'deepseek-v4-pro', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.ok(Math.abs(proPeak.costCny - (9.0 + 0.30 + 27.0)) < 1e-9)
+  assert.ok(Math.abs(proOff.costCny - (4.5 + 0.15 + 13.5)) < 1e-9)
+
+  const unpriced = priceTurn({ model: 'unknown-model', provider: 'somewhere', inputTokens: 100, outputTokens: 10, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  assert.equal(unpriced.priced, false)
+  assert.equal(unpriced.costCny, 0)
+})
+
+test('groups Pi tool-use calls into one reply and aggregates today/session/breakdown', () => {
+  const t0 = THURSDAY_OFFPEAK - 20_000
+  const keys = [`agent-session:${U1}`, `pi:${U1}`, `lyngpt:${U1}`]
+  const raw = [
+    {
+      id: 'pi:call1', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 50, reasoningTokens: 0,
+      endedAt: t0, stopReason: 'toolUse', keys
+    },
+    {
+      id: 'pi:call2', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
+      endedAt: t0 + 5000, stopReason: 'stop', keys
+    },
+    {
+      id: 'codex:call3', provider: 'codex', sessionId: `rollout-2026-12-17T12-00-00-${U2}`, sessionUuid: U2, model: 'gpt-6.3-astra',
+      inputTokens: 1000, cacheReadTokens: 1000, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
+      endedAt: t0 + 8000, turnComplete: true, keys: [`agent-session:${U2}`, `codex:${U2}`]
+    },
+    // Duplicate id with newer timestamp must not double-count.
+    {
+      id: 'pi:call2', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
+      endedAt: t0 + 5000, stopReason: 'stop', keys
+    }
+  ]
+  const prompts = buildPromptTurns(raw.map(turn => ({ ...turn, _cost: priceTurn(turn, DEFAULT_CONFIG) })))
+  assert.equal(prompts.length, 2)
+  const piTurn = prompts.find(t => t.provider === 'lyngpt')
+  assert.equal(piTurn.callCount, 2)
+  assert.equal(piTurn.calls.length, 2)
+  assert.equal(piTurn.output, 150)
+  assert.ok(Math.abs(piTurn.hitPct - 75) < 1e-9)
+
+  const now = THURSDAY_OFFPEAK + 60_000
+  const report = buildReport(raw, [`agent-session:${U1}`, `agent-session:${U2}`, 'agent-session:missing'], now, DEFAULT_CONFIG)
+  assert.equal(report.sessions[`agent-session:${U1}`].turns.length, 1)
+  assert.equal(report.sessions[`agent-session:${U2}`].turns.length, 1)
+  assert.equal(report.sessions['agent-session:missing'].turns.length, 0)
+  assert.equal(report.sessions[`agent-session:${U1}`].breakdown[0].label, 'lyngpt:deepseek-flash')
+  assert.equal(report.sessions[`agent-session:${U2}`].breakdown[0].label, 'codex:gpt-6.3-astra')
+  assert.equal(report.today.turns, 3)
+  assert.ok(report.today.costCny > 0)
+  assert.equal(report.sessions[`agent-session:${U1}`].turns[0].calls.length, 2)
+  assert.equal(JSON.stringify(report.sessions).includes('sourceFile'), false)
+  assert.equal(JSON.stringify(report.sessions).includes('sessionUuid'), false)
+})
+
+test('parses Hermes API call logs and groups tool loops into one prompt turn', () => {
+  const sid = 'local-' + 'ab'.repeat(32)
+  const lines = [
+    `2026-12-17 16:50:08,593 INFO [${sid}] agent.turn_context: conversation turn: session=${sid} model=deepseek-flash provider=custom platform=acp history=0 msg='x'`,
+    `2026-12-17 16:50:10,050 INFO [${sid}] agent.conversation_loop: API call #1: model=deepseek-flash provider=custom in=17114 out=347 total=17461 latency=1.4s cache=2304/17114 (13%) id=abc hdr=0.64s ttfb=0.65s ttft=0.65s first=reasoning`,
+    `2026-12-17 16:50:21,128 INFO [${sid}] agent.conversation_loop: API call #2: model=deepseek-flash provider=custom in=20330 out=565 total=20895 latency=2.0s cache=17024/20330 (84%) id=def hdr=0.58s ttfb=0.59s ttft=0.59s first=reasoning`,
+    `2026-12-17 16:50:25,000 INFO [${sid}] agent.conversation_loop: Turn ended: reason=text_response(finish_reason=stop) model=deepseek-flash api_calls=2/60 session=${sid}`
+  ]
+  const turns = parseHermesLines(lines, { sourceFile: 'agent.log', fallbackMtimeMs: 1 })
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].provider, 'hermes')
+  assert.equal(turns[0].inputTokens, 14810)
+  assert.equal(turns[0].cacheReadTokens, 2304)
+  assert.equal(turns[0].outputTokens, 347)
+  assert.equal(turns[0].turnId, 'turn-1')
+  assert.ok(Math.abs(turns[0].tokensPerSecond - 347 / 0.75) < 1e-6)
+  const prompts = buildPromptTurns(turns.map(turn => ({ ...turn, sessionUuid: null, _cost: priceTurn(turn, DEFAULT_CONFIG) })))
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].callCount, 2)
+  assert.equal(prompts[0].output, 912)
+  assert.ok(prompts[0].costCny > 0)
+})
+
+test('validates request keys and status bar text', () => {
+  assert.equal(validateKeys([]), true)
+  assert.equal(validateKeys([`agent-session:${U1}`]), true)
+  assert.equal(validateKeys(['../../notes']), false)
+  assert.equal(validateKeys(['pi:not-a-uuid']), false)
+  assert.equal(KEY_PATTERN.test(`pi:${U1}`), true)
+  assert.ok(formatStatus({ today: { costCny: 12.3456, hitPct: 87.3, turns: 2, tokens: {}, breakdown: [] } }).text.startsWith('今日 ¥12.35'))
+})
+
+function rawRequest(port, { method = 'GET', path = '/v1/cost', headers = {}, body = '' } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, method, path, headers }, res => {
+      let data = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { data += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }))
+    })
+    req.on('error', reject)
+    if (body) req.write(body)
+    req.end()
+  })
+}
+
+test('HTTP API enforces host/origin/key/limits and returns the contract', async () => {
+  const sampleRaw = [{
+    id: 'pi:http1', provider: 'dafeiyu', sessionId: U1, sessionUuid: U1, model: 'gpt-6.3-astra',
+    inputTokens: 1_000, cacheReadTokens: 2_000, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
+    endedAt: Date.now() - 1000, stopReason: 'stop', keys: [`agent-session:${U1}`, `pi:${U1}`, `dafeiyu:${U1}`]
+  }]
+  const data = { rawTurns: sampleRaw, config: DEFAULT_CONFIG }
+  let reports = 0
+  const server = makeServer(KEY, () => data, 0, () => { reports += 1 })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const port = server.address().port
+  try {
+    const pre = await rawRequest(port, { method: 'OPTIONS', headers: { Origin: 'null', Host: `127.0.0.1:${port}` } })
+    assert.equal(pre.status, 204)
+    assert.equal(pre.headers['access-control-allow-origin'], 'null')
+
+    const wrongOrigin = await rawRequest(port, { method: 'POST', headers: { Origin: 'https://evil.example', Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY }, body: JSON.stringify({ keys: [] }) })
+    assert.equal(wrongOrigin.status, 403)
+
+    const wrongHost = await rawRequest(port, { method: 'POST', headers: { Host: 'evil.example', 'X-Cost-Meter': KEY }, body: JSON.stringify({ keys: [] }) })
+    assert.equal(wrongHost.status, 403)
+
+    const wrongKey = await rawRequest(port, { method: 'POST', headers: { Host: `127.0.0.1:${port}`, 'X-Cost-Meter': 'b'.repeat(64) }, body: JSON.stringify({ keys: [] }) })
+    assert.equal(wrongKey.status, 403)
+
+    const badBody = await rawRequest(port, { method: 'POST', headers: { Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY }, body: JSON.stringify({ keys: ['../../notes'] }) })
+    assert.equal(badBody.status, 400)
+
+    const tooBig = await rawRequest(port, { method: 'POST', headers: { Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY }, body: 'x'.repeat(70_000) })
+    assert.equal(tooBig.status, 413)
+
+    const get = await rawRequest(port, { method: 'GET', headers: { Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY } })
+    assert.equal(get.status, 405)
+
+    const notFound = await rawRequest(port, { method: 'POST', path: '/other', headers: { Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY }, body: '{}' })
+    assert.equal(notFound.status, 404)
+
+    const ok = await rawRequest(port, {
+      method: 'POST',
+      headers: { Origin: 'null', Host: `127.0.0.1:${port}`, 'X-Cost-Meter': KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys: [`agent-session:${U1}`, `agent-session:${U2}`] })
+    })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.headers['access-control-allow-origin'], 'null')
+    const payload = JSON.parse(ok.body)
+    assert.ok(payload.now > 0)
+    assert.equal(typeof payload.today.costCny, 'number')
+    assert.ok(payload.sessions[`agent-session:${U1}`].costCny > 0)
+    assert.equal(payload.sessions[`agent-session:${U2}`].turns.length, 0)
+    assert.equal(Array.isArray(payload.sessions[`agent-session:${U1}`].turns), true)
+    assert.equal(JSON.stringify(payload).includes('sourceFile'), false)
+    assert.ok(reports >= 1)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('real local smoke produces consistent non-negative cost data', () => {
+  const data = collectRawData()
+  assert.ok(Array.isArray(data.rawTurns))
+  let agentKey = ''
+  for (const turn of data.rawTurns) {
+    agentKey = (turn.keys || []).find(k => k.startsWith('agent-session:') && k.length > 30) || ''
+    if (agentKey) break
+  }
+  if (agentKey) {
+    const report = buildReport(data.rawTurns, [agentKey], Date.now(), data.config)
+    const session = report.sessions[agentKey]
+    assert.ok(session.costCny >= 0)
+    assert.ok(session.hitPct >= 0 && session.hitPct <= 100)
+    assert.ok(Array.isArray(session.breakdown))
+    assert.ok(Array.isArray(session.turns))
+    assert.ok(session.turns.every(turn => turn.costCny >= 0 && typeof turn.at === 'number'))
+  }
+  assert.ok(Number.isFinite(buildReport(data.rawTurns, [], Date.now(), data.config).today.costCny))
+})
+
+test('prices Claude models with LynGPT model-square rates (including dated ids)', () => {
+  const at = Date.parse('2026-12-18T12:00:00Z')
+  const oneM = (model, tokens = {}) => priceTurn({
+    model, provider: 'claude', inputTokens: 1_000_000, cacheReadTokens: 1_000_000,
+    cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: at, ...tokens
+  }, DEFAULT_CONFIG)
+  const opus55 = oneM('claude-opus-5-5')
+  assert.equal(opus55.priced, true)
+  assert.ok(Math.abs(opus55.costCny - (7.56 + 0.385 + 7.56 + 37.8)) < 1e-9)
+  assert.ok(Math.abs(oneM('claude-opus-5-5-20260923').costCny - opus55.costCny) < 1e-9)
+  const sonnet55 = oneM('claude-sonnet-5-5')
+  assert.ok(Math.abs(sonnet55.costCny - (3.78 + 0.385 + 3.78 + 18.9)) < 1e-9)
+  const sonnet46 = oneM('claude-sonnet-4-6')
+  assert.ok(Math.abs(sonnet46.costCny - (8.4 + 0.91 + 8.4 + 42)) < 1e-9)
+  const haiku55 = oneM('claude-haiku-5-5')
+  assert.ok(Math.abs(haiku55.costCny - (0.28 + 0.042 + 0.28 + 1.4)) < 1e-9)
+})

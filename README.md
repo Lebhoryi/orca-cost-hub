@@ -1,0 +1,80 @@
+# Orca Usage Suite (`orca-cost-hub`)
+
+面向 Orca 桌面版原生聊天的本地消费统计套件：一个 Orca 插件 + 一个轻量渲染界面补丁，实时显示 **本会话消费、输出速度、缓存命中率、逐轮回复费用和今日消费**。所有数据都在本机采集，只监听本机回环地址，不上传任何内容。
+
+> 与 Orca / Stably 官方无关的个人项目。界面补丁会修改本机 Orca 安装目录中的 `out/renderer/index.html`（安装脚本会自动备份，可一键还原）。
+
+## 功能
+
+- **输入框下方**：`本会话 ≈ ¥...`、输出速度 `tok/s`、缓存命中率
+- **每条回复末尾**：时间后面紧跟 `cost ≈ ¥... · 模型`（与时间同字号同颜色）
+- **左下角状态栏**：`今日 ¥...`，悬停可看今日汇总与前 3 个渠道
+- **多 Agent 支持**：Claude Code、Codex、Pi（dafeiyu / lyngpt / xingchi）、Grok、DSH、Droid、Hermes 等本地会话日志
+- **本机服务**：内置两个只监听 `127.0.0.1` 的接口
+  - `POST http://127.0.0.1:61235/v1/usage`（worker 内置，本会话速度/命中）
+  - `POST http://127.0.0.1:61236/v1/cost`（独立服务，今日/会话/逐轮费用）
+  - 都需要本机 `local.key` 与严格 Host / Origin 校验
+- **远程主机（可选）**：在配置里填写 `remoteHosts` 可拉取其他机器上的会话统计
+
+## 目录结构
+
+| 路径 | 说明 |
+| --- | --- |
+| `plugin/` | Orca 插件 `local.usage-suite` 源码（manifest `plugin/orca-plugin.json`） |
+| `plugin/src/service.mjs` | 独立本机消费服务（61236） |
+| `plugin/src/inline-server.mjs` | worker 内置会话速度/命中服务（61235） |
+| `plugin/src/collector.mjs`、`aggregate.mjs`、`pricing.mjs` | 会话采集、费用聚合、价格与倍率 |
+| `plugin/src/live-usage/` | 本地会话扫描器（来自 apple-ouyang 的 MIT live-usage，许可证见目录内 LICENSE） |
+| `renderer.js` | 注入到 Orca renderer 的界面脚本（输入框下方 + 回复末尾费用） |
+| `setup.mjs`、`repair.cmd`、`restore.cmd` | 界面补丁安装 / 修复 / 还原 |
+| `test/`、`plugin/test/` | 单元测试与冒烟测试 |
+
+`legacy/` 是早期两个独立插件（Inline Usage / Orca Cost Meter）的本地只读参考，不纳入 Git 仓库。
+
+## 安装
+
+要求：Orca 桌面版（`>= 1.4.300`，插件清单要求）、Node.js 24+（含 `node:sqlite`）、Windows。
+
+```bash
+# 1) 把插件装入 Orca（先克隆/下载本仓库）
+orca plugin install "<仓库路径>\plugin"
+
+# 2) 安装界面补丁（会备份原 index.html 到 %LOCALAPPDATA%\OrcaUsageSuite\backups）
+node setup.mjs install
+
+# 3) 检查安装状态，必须 installed: true
+node setup.mjs check
+```
+
+完成后按 `Ctrl+Shift+R` 重载 Orca 界面。Orca 升级覆盖界面补丁后，运行 `repair.cmd`（或 `node setup.mjs install`）再重载即可；`node setup.mjs restore` / `restore.cmd` 可恢复原版界面并卸载插件。
+
+运行时数据位于 `%LOCALAPPDATA%\OrcaUsageSuite`：
+
+- `local.key`：本机接口密钥（自动生成，勿外传/勿提交）
+- `config.json`（可选）：`exchangeRate`、`providerMultipliers`、`modelMultipliers`、`remoteHosts`
+- `service.pid`、`service.log`、`backups/`
+
+## 性能
+
+针对轮询热路径做了缓存与增量优化，空闲轮询基本不重复做重计算：
+
+- 价格表预排序 + 模型价格缓存（`pricing.mjs`）
+- 聚合按 key 建索引、复用去重/排序结果，报表按数据指纹与日期缓存（`aggregate.mjs`、`service.mjs`）
+- 配置、SQLite 绑定查询、绑定索引、会话别名缓存（`collector.mjs`）
+- 日志目录发现缓存 + `fs.watch` 监听 + 15 秒兜底全量扫描，目录无变化时跳过重复遍历/stat（`live-usage/scanner.mjs`）
+- 速度/命中服务缓存 SQLite 绑定行并复用未变化的索引（`inline-server.mjs`、`inline-binding.mjs`）
+- 界面侧缓存会话 turn 列表与聊天根节点 key，减少重复 DOM/React 查找（`renderer.js`）
+
+## 验证
+
+```bash
+node --test test/binding.test.mjs test/worker.test.mjs plugin/test/cost.test.mjs
+orca plugin validate plugin --json
+orca plugin check plugin --json
+node setup.mjs check
+```
+
+## 致谢与许可
+
+- 本项目以 [MIT License](./LICENSE) 发布，Copyright (c) 2026 Lebhoryi
+- `plugin/src/live-usage/` 的扫描器与指标代码来自 **apple-ouyang** 的 live-usage 项目（MIT，原许可证保留在 `plugin/src/live-usage/LICENSE`）
