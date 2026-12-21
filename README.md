@@ -5,7 +5,7 @@
 面向 Orca 桌面版原生聊天的本地消费统计套件：一个 Orca 插件 + 一个轻量渲染界面补丁，实时显示 **本会话消费、输出速度、缓存命中率、逐轮回复费用和今日消费**。所有数据都在本机采集，只监听本机回环地址，不上传任何内容。
 
 <p align="center">
-  <img src="./assets/panel.png" alt="Orca Cost Hub 消费 HUD 面板" width="320" />
+  <img src="./assets/overview.png" alt="Orca Cost Hub 功能总览" width="100%" />
 </p>
 
 > 与 Orca / Stably 官方无关的个人项目。界面补丁仅在用户弹窗明确允许后才会修改本机 Orca 客户端文件（自动备份，可一键还原）。
