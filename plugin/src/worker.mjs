@@ -170,7 +170,7 @@ export default async function activate(orca) {
   const costHealth = async (visible, text, tooltip, tone = 'neutral') => {
     try {
       await orca.host.call('statusBar.update', {
-        id: 'today-cost', visible, text, icon: 'gauge', tone, tooltip, command: 'cost.openPanel'
+        id: 'today-cost', visible, text, tone, tooltip
       })
     } catch (error) {
       orca.log?.(`[usage-suite] statusBar.update failed: ${error?.message || String(error)}`)
@@ -237,8 +237,12 @@ export default async function activate(orca) {
       if (serial === lastStatusSerial) return
       lastStatusSerial = serial
       await orca.host.call('statusBar.update', {
-        id: 'today-cost', visible: true, text: status.text, icon: 'gauge', tone: status.tone, tooltip: status.tooltip, command: 'cost.openPanel'
-      }).catch(() => {})
+        id: 'today-cost',
+        visible: true,
+        text: status.text,
+        tone: status.tone === 'warning' ? 'warning' : 'neutral',
+        tooltip: status.tooltip
+      })
     } catch (error) {
       const message = error?.name === 'AbortError' ? 'request timeout' : (error?.message || String(error))
       if (lastErrorSerial !== message) {

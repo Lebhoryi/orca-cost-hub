@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "usage-suite",
   "name": "Orca Cost Hub",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Orca 本机消费统计套件（合并 orca-cost-hud 与 orca-cost-hub）：右侧边栏「消费 HUD」面板显示今日按模型明细，左下角状态栏仅显示今日消费。",
   "execution": "trusted-worker",
   "main": "src/worker.mjs",
