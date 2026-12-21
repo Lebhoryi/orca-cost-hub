@@ -40,7 +40,7 @@ function sessionIdentity(value) {
 
 function family(provider) {
   const p = String(provider ?? '').toLowerCase()
-  if (p === 'pi' || p === 'dafeiyu' || p === 'lyngpt' || p === 'xingchi') return 'pi'
+  if (p === 'pi') return 'pi'
   if (p === 'codex' || p === 'openai') return 'codex'
   if (p === 'claude' || p === 'anthropic') return 'claude'
   return p

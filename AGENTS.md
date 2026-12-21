@@ -14,7 +14,7 @@
 | 渲染补丁 | macOS: `host-patch/`（`cost-hud.js` `v3.5.1`，内联注入 `app.asar`）· Windows: `setup.mjs` + `renderer.js` |
 
 代码地图：
-- 定价与节假日：`plugin/src/pricing.mjs`（DeepSeek 官方价 + `PEAK_HOLIDAYS` + LynGPT CNY + USD 兜底）
+- 定价与节假日：`plugin/src/pricing.mjs`（DeepSeek 官方价 + `PEAK_HOLIDAYS` + 内置 CNY 参考价 + USD 兜底）
 - 采集与绑定：`plugin/src/collector.mjs`、`plugin/src/agy.mjs`、`plugin/src/live-usage/scanner.mjs`
 - 聚合与缓存：`plugin/src/aggregate.mjs`（`WeakMap` 基座缓存 + `dayInfo` 整数日桶缓存）
 - 服务与兼容层：`plugin/src/service.mjs`、`plugin/src/inline-server.mjs`、`plugin/src/hud-compat.mjs`、`plugin/src/worker.mjs`
@@ -44,7 +44,7 @@
 - 文案：`cost ¥x.xxx`（小写 `cost`），tooltip 含 token 分项与步数/模型。
 
 ### 5. 支持的 Agent
-- `pi`（dafeiyu / lyngpt / xingchi）、`antigravity`（AGY `agy-sessions/*/brain/<nativeId>/.system_generated/logs/transcript.jsonl`，含 `journal_items` 纯文字测速兜底）、`codex`、`claude`、`dsh`、`grok`、`droid`、`hermes`。
+- `pi`、`antigravity`（AGY `agy-sessions/*/brain/<nativeId>/.system_generated/logs/transcript.jsonl`，含 `journal_items` 纯文字测速兜底）、`codex`、`claude`、`dsh`、`grok`、`droid`、`hermes`。
 - 多窗口/分屏按 `sessionId` 严格隔离，空白新会话禁止回退显示其他窗口数据。
 
 ## 常见操作与验收

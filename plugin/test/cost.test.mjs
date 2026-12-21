@@ -15,20 +15,20 @@ const THURSDAY_PEAK = Date.parse('2026-12-17T02:00:00Z') // 10:00 Beijing, UTC p
 const THURSDAY_OFFPEAK = Date.parse('2026-12-17T12:00:00Z') // 04:00–06:00 UTC gap
 const SATURDAY = Date.parse('2026-12-19T02:00:00Z') // Saturday in Beijing
 
-test('prices gpt-6.3-astra and gpt-6.1-sol with LynGPT CNY rates and multipliers', () => {
-  const short = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+test('prices gpt-6.3-astra and gpt-6.1-sol with CNY rates and multipliers', () => {
+  const short = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.equal(short.priced, true)
   assert.ok(Math.abs(short.costCny - 0.5152) < 1e-9)
   assert.ok(Math.abs(short.costUsd - 0.5152 / 7.2) < 1e-9)
 
-  const full = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  const full = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.ok(Math.abs(full.costCny - (5.152 + 0.2576 + 5.152 + 25.76)) < 1e-9)
 
-  const sol = priceTurn({ model: 'gpt-6.1-sol', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  const sol = priceTurn({ model: 'gpt-6.1-sol', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.equal(sol.priced, true)
   assert.ok(Math.abs(sol.costCny - (15.4 + 0.91 + 15.4 + 77)) < 1e-9)
 
-  const doubled = priceTurn({ model: 'gpt-6.3-astra', provider: 'lyngpt', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, { ...DEFAULT_CONFIG, providerMultipliers: { lyngpt: 2 } })
+  const doubled = priceTurn({ model: 'gpt-6.3-astra', provider: 'pi', inputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, { ...DEFAULT_CONFIG, providerMultipliers: { pi: 2 } })
   assert.ok(Math.abs(doubled.costCny - 1.0304) < 1e-9)
 })
 
@@ -37,15 +37,15 @@ test('prices deepseek-flash with UTC peak windows and Beijing weekends', () => {
   assert.equal(isDeepseekPeak(THURSDAY_OFFPEAK), false)
   assert.equal(isDeepseekPeak(SATURDAY), false)
 
-  const peak = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
-  const off = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
-  const weekend = priceTurn({ model: 'deepseek-flash', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: SATURDAY }, DEFAULT_CONFIG)
+  const peak = priceTurn({ model: 'deepseek-flash', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+  const off = priceTurn({ model: 'deepseek-flash', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  const weekend = priceTurn({ model: 'deepseek-flash', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, endedAt: SATURDAY }, DEFAULT_CONFIG)
   assert.ok(Math.abs(peak.costCny - 2) < 1e-9)
   assert.ok(Math.abs(off.costCny - 1) < 1e-9)
   assert.ok(Math.abs(weekend.costCny - 1) < 1e-9)
 
-  const proPeak = priceTurn({ model: 'deepseek-v4-pro', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
-  const proOff = priceTurn({ model: 'deepseek-v4-pro', provider: 'lyngpt', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
+  const proPeak = priceTurn({ model: 'deepseek-v4-pro', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_PEAK }, DEFAULT_CONFIG)
+  const proOff = priceTurn({ model: 'deepseek-v4-pro', provider: 'pi', inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000, endedAt: THURSDAY_OFFPEAK }, DEFAULT_CONFIG)
   assert.ok(Math.abs(proPeak.costCny - (9.0 + 0.30 + 27.0)) < 1e-9)
   assert.ok(Math.abs(proOff.costCny - (4.5 + 0.15 + 13.5)) < 1e-9)
 
@@ -62,7 +62,7 @@ test('prices every DeepSeek model alias with official CNY rates', () => {
     'deepseek-v4.1-flash',
     'deepseek-v4.1-flash-1214',
     'deepseek-v4.1-flash-uncensored',
-    'deepseek-flash-lyngpt',
+    'deepseek-flash-custom',
     'deepseek-chat',
     'deepseek-reasoner'
   ]
@@ -106,15 +106,15 @@ test('prices DeepSeek Harness turns when the model is nested in message.source',
 
 test('groups Pi tool-use calls into one reply and aggregates today/session/breakdown', () => {
   const t0 = THURSDAY_OFFPEAK - 20_000
-  const keys = [`agent-session:${U1}`, `pi:${U1}`, `lyngpt:${U1}`]
+  const keys = [`agent-session:${U1}`, `pi:${U1}`, `custom-pi:${U1}`]
   const raw = [
     {
-      id: 'pi:call1', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      id: 'pi:call1', provider: 'pi', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
       inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 50, reasoningTokens: 0,
       endedAt: t0, stopReason: 'toolUse', keys
     },
     {
-      id: 'pi:call2', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      id: 'pi:call2', provider: 'pi', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
       inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
       endedAt: t0 + 5000, stopReason: 'stop', keys
     },
@@ -125,14 +125,14 @@ test('groups Pi tool-use calls into one reply and aggregates today/session/break
     },
     // Duplicate id with newer timestamp must not double-count.
     {
-      id: 'pi:call2', provider: 'lyngpt', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
+      id: 'pi:call2', provider: 'pi', sessionId: U1, sessionUuid: U1, model: 'deepseek-flash',
       inputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
       endedAt: t0 + 5000, stopReason: 'stop', keys
     }
   ]
   const prompts = buildPromptTurns(raw.map(turn => ({ ...turn, _cost: priceTurn(turn, DEFAULT_CONFIG) })))
   assert.equal(prompts.length, 2)
-  const piTurn = prompts.find(t => t.provider === 'lyngpt')
+  const piTurn = prompts.find(t => t.provider === 'pi')
   assert.equal(piTurn.callCount, 2)
   assert.equal(piTurn.calls.length, 2)
   assert.equal(piTurn.output, 150)
@@ -143,7 +143,7 @@ test('groups Pi tool-use calls into one reply and aggregates today/session/break
   assert.equal(report.sessions[`agent-session:${U1}`].turns.length, 1)
   assert.equal(report.sessions[`agent-session:${U2}`].turns.length, 1)
   assert.equal(report.sessions['agent-session:missing'].turns.length, 0)
-  assert.equal(report.sessions[`agent-session:${U1}`].breakdown[0].label, 'lyngpt:deepseek-flash')
+  assert.equal(report.sessions[`agent-session:${U1}`].breakdown[0].label, 'pi:deepseek-flash')
   assert.equal(report.sessions[`agent-session:${U2}`].breakdown[0].label, 'codex:gpt-6.3-astra')
   assert.equal(report.today.turns, 3)
   assert.ok(report.today.costCny > 0)
@@ -200,9 +200,9 @@ function rawRequest(port, { method = 'GET', path = '/v1/cost', headers = {}, bod
 
 test('HTTP API enforces host/origin/key/limits and returns the contract', async () => {
   const sampleRaw = [{
-    id: 'pi:http1', provider: 'dafeiyu', sessionId: U1, sessionUuid: U1, model: 'gpt-6.3-astra',
+    id: 'pi:http1', provider: 'pi', sessionId: U1, sessionUuid: U1, model: 'gpt-6.3-astra',
     inputTokens: 1_000, cacheReadTokens: 2_000, cacheWriteTokens: 0, outputTokens: 100, reasoningTokens: 0,
-    endedAt: Date.now() - 1000, stopReason: 'stop', keys: [`agent-session:${U1}`, `pi:${U1}`, `dafeiyu:${U1}`]
+    endedAt: Date.now() - 1000, stopReason: 'stop', keys: [`agent-session:${U1}`, `pi:${U1}`, `custom-pi:${U1}`]
   }]
   const data = { rawTurns: sampleRaw, config: DEFAULT_CONFIG }
   let reports = 0
@@ -278,7 +278,7 @@ test('real local smoke produces consistent non-negative cost data', () => {
   assert.ok(Number.isFinite(buildReport(data.rawTurns, [], Date.now(), data.config).today.costCny))
 })
 
-test('prices Claude models with LynGPT model-square rates (including dated ids)', () => {
+test('prices Claude models with reference CNY rates (including dated ids)', () => {
   const at = Date.parse('2026-12-18T12:00:00Z')
   const oneM = (model, tokens = {}) => priceTurn({
     model, provider: 'claude', inputTokens: 1_000_000, cacheReadTokens: 1_000_000,

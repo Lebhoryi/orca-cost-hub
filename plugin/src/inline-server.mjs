@@ -91,7 +91,7 @@ export async function refreshRemote() {
 
 function providerFamily(provider) {
   const p = String(provider ?? '').toLowerCase()
-  if (p === 'pi' || p === 'dafeiyu' || p === 'lyngpt' || p === 'xingchi') return 'pi'
+  if (p === 'pi') return 'pi'
   if (p === 'codex' || p === 'openai') return 'codex'
   if (p === 'claude' || p === 'anthropic') return 'claude'
   return p
@@ -106,7 +106,7 @@ function sample() {
     const fingerprint = `${scanned.fingerprint ?? ''}|${stamp}`
     if (!index || fingerprint !== lastIndexFingerprint) {
       const rows = bindingRowsFor(stamp)
-      // The shared scanner keeps Pi's real channel (dafeiyu/lyngpt/xingchi) for
+      // The shared scanner keeps Pi's original channel name for pricing/breakdown.
       // cost breakdowns; Inline Usage's binding table keys on the agent family.
       index = mapSessionsFromRows(rows, scanned.turns.map(turn => ({ ...turn, provider: providerFamily(turn.provider) })))
       lastIndexFingerprint = fingerprint

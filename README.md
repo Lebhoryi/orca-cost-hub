@@ -15,7 +15,7 @@
 - **输入框下方**：`本会话 ≈ ¥...`、输出速度 `tok/s`、缓存命中率
 - **每条回复末尾**：时间后面紧跟 `cost ≈ ¥... · 模型`（与时间同字号同颜色）
 - **左下角状态栏**：`今日 ¥...`，悬停可看今日汇总与前 3 个渠道
-- **多 Agent 支持**：Claude Code、Codex、Pi（dafeiyu / lyngpt / xingchi）、Grok、DSH、Droid、Hermes 等本地会话日志
+- **多 Agent 支持**：Claude Code、Codex、Pi、Grok、DSH、Droid、Hermes 等本地会话日志
 - **本机服务**：内置两个只监听 `127.0.0.1` 的接口
   - `POST http://127.0.0.1:61235/v1/usage`（worker 内置，本会话速度/命中）
   - `POST http://127.0.0.1:61236/v1/cost`（独立服务，今日/会话/逐轮费用）
@@ -25,7 +25,7 @@
 ## 计费口径
 
 - **DeepSeek**：严格按 [DeepSeek 官方价目](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)（CNY / 百万 tokens）计算：`deepseek-flash` 缓存命中 0.02、缓存未命中 1、输出 4；`deepseek-v4-pro` 缓存命中 0.15、缓存未命中 4.5、输出 13.5。高峰时段（北京时间周一至周五 09:00–12:00、14:00–18:00）为 2 倍，其余时段（含周末）为空闲价；带日期/渠道后缀及旧模型别名会自动归入 Flash / Pro 官方价。
-- **其他模型**：优先使用 LynGPT 人民币价目，否则使用官方 USD 价目；`config.json` 中的 `providerMultipliers` / `modelMultipliers` 可再叠加倍率。
+- **其他模型**：优先使用内置人民币参考价目，否则使用官方 USD 价目；`config.json` 中的 `providerMultipliers` / `modelMultipliers` 可再叠加倍率。
 
 ## 目录结构
 
