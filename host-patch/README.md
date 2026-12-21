@@ -36,10 +36,10 @@
 
 ```bash
 # 应用（幂等：已打过会直接提示 already patched）
-bash /Users/lebhoryi/orca-plugins/orca-cost-hud/host-patch/apply.sh
+bash ./host-patch/apply.sh
 
 # 还原
-bash /Users/lebhoryi/orca-plugins/orca-cost-hud/host-patch/restore.sh
+bash ./host-patch/restore.sh
 ```
 
 其他安装位置：`ORCA_APP=/path/to/Orca.app bash apply.sh`（restore 同样）。

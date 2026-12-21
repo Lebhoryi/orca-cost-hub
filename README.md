@@ -1,8 +1,14 @@
 # Orca Usage Suite (`orca-cost-hub`)
 
+> **Local AI Agent Cost Tracker for Orca** — Tracks today's spend, cache hit rate, and per-model breakdown in a native sidebar panel and status bar. All data stays strictly on your machine (`127.0.0.1` loopback only, zero telemetry). Optional client patch for inline `tok/s · cache · cost` under the composer and per-reply cost is strictly opt-in via a consent dialog.
+
 面向 Orca 桌面版原生聊天的本地消费统计套件：一个 Orca 插件 + 一个轻量渲染界面补丁，实时显示 **本会话消费、输出速度、缓存命中率、逐轮回复费用和今日消费**。所有数据都在本机采集，只监听本机回环地址，不上传任何内容。
 
-> 与 Orca / Stably 官方无关的个人项目。界面补丁会修改本机 Orca 安装目录中的 `out/renderer/index.html`（安装脚本会自动备份，可一键还原）。
+<p align="center">
+  <img src="./assets/panel.png" alt="Orca Cost Hub 消费 HUD 面板" width="320" />
+</p>
+
+> 与 Orca / Stably 官方无关的个人项目。界面补丁仅在用户弹窗明确允许后才会修改本机 Orca 客户端文件（自动备份，可一键还原）。
 
 ## 功能
 
@@ -54,6 +60,8 @@ orca plugin install "<仓库路径>/plugin"
 - 选择 **暂不修改**：不改动任何客户端文件，且不会再次弹窗；右侧「消费 HUD」面板与左下角 `今日 ¥...` 状态栏仍可正常使用。
 - 用户选择记录在 `OrcaUsageSuite/patch-consent.json` 中。
 
+> **目录安装说明**：通过 Orca 社区目录（`source.path: "plugin"`）安装时，只会拉取 `plugin/` 子目录（包含右侧「消费 HUD」面板与左下角 `今日 ¥...` 状态栏，完整可用且不会弹窗）。如需启用聊天界面内联补丁，请完整克隆本仓库后运行安装或补丁脚本。
+
 如需手动安装 / 修复 / 还原界面补丁：
 
 ```bash
@@ -66,6 +74,19 @@ node setup.mjs restore
 bash host-patch/relaunch.sh
 bash host-patch/restore.sh
 ```
+
+卸载插件：
+
+```bash
+orca plugin uninstall local.usage-suite
+```
+
+## 安全与隐私
+
+- **纯本地运行**：仅读取本机 Agent 会话日志与 Orca 会话库，不上传任何数据到外部服务器。
+- **回环鉴权**：内置服务仅监听 `127.0.0.1`（`61235` / `61236` / `47823`），并校验 `Host`、`Origin` 与本机随机生成的 `local.key`。
+- **补丁默认关闭、显式授权**：未经用户确认不会改动任何 Orca 客户端文件；已拒绝的用户不会再次弹窗。
+- **可随时还原**：应用补丁前自动备份原文件，运行 `restore.sh`（macOS）或 `node setup.mjs restore`（Windows）即可恢复。
 
 运行时数据位于 macOS `~/Library/Application Support/OrcaUsageSuite` / Windows `%LOCALAPPDATA%\OrcaUsageSuite`：
 
