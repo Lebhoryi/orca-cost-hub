@@ -126,20 +126,15 @@ async function ensureService(timeoutMs = 3500) {
 
 function startInlineServer(orca) {
   return new Promise(async resolve => {
-    const health = (visible, tooltip) => orca.host.call('statusBar.update', {
-      id: 'health', visible, tone: 'warning', text: 'Usage Suite', tooltip
-    }).catch(() => {})
     try {
       const key = ensureLocalKey()
       const server = makeUsageServer(key, undefined, INLINE_PORT)
-      server.once('error', async error => {
+      server.once('error', error => {
         orca.log?.(`[usage-suite] inline server failed: ${error?.code || error?.message || String(error)}`)
-        await health(true, '速度/命中率统计启动失败，请检查本机 61235 端口')
         resolve(false)
       })
-      server.listen(INLINE_PORT, '127.0.0.1', async () => {
+      server.listen(INLINE_PORT, '127.0.0.1', () => {
         inlineServer = server
-        await health(false, 'Usage Suite')
         void refreshRemote()
         remoteTimer = setInterval(() => { void refreshRemote() }, 10_000)
         if (typeof remoteTimer.unref === 'function') remoteTimer.unref()
@@ -147,7 +142,6 @@ function startInlineServer(orca) {
       })
     } catch (error) {
       orca.log?.(`[usage-suite] inline server init failed: ${error?.message || String(error)}`)
-      await health(true, '速度/命中率统计初始化失败')
       resolve(false)
     }
   })
@@ -157,17 +151,53 @@ export default async function activate(orca) {
   const costHealth = async (visible, text, tooltip, tone = 'neutral') => {
     try {
       await orca.host.call('statusBar.update', {
-        id: 'today-cost', visible, text, icon: 'bar-chart-3', tone, tooltip
+        id: 'today-cost', visible, text, icon: 'gauge', tone, tooltip, command: 'cost.openPanel'
       })
     } catch (error) {
       orca.log?.(`[usage-suite] statusBar.update failed: ${error?.message || String(error)}`)
     }
   }
 
+  let key = null
+  let lastReport = null
+
+  const fetchReport = async () => {
+    if (!key) throw new Error('local key unavailable')
+    try {
+      const report = await serviceRequest(key, [])
+      lastReport = report
+      return report
+    } catch {
+      if (!(await ensureService())) throw new Error('local service unavailable')
+      const report = await serviceRequest(key, [])
+      lastReport = report
+      return report
+    }
+  }
+
+  if (orca.commands?.register) {
+    orca.commands.register('cost.openPanel', async () => {
+      try {
+        await orca.host.call('panels.open', { id: 'cost-hud' })
+      } catch {
+        // Panel toggle fallback is harmless if host API differs.
+      }
+    })
+  }
+  if (orca.panels?.handle) {
+    orca.panels.handle('cost.snapshot', async () => {
+      try {
+        return await fetchReport()
+      } catch (error) {
+        if (lastReport) return lastReport
+        throw error
+      }
+    })
+  }
+
   // Start both halves independently so one failing never hides the other.
   void startInlineServer(orca)
 
-  let key
   try {
     key = ensureLocalKey()
   } catch (error) {
@@ -180,20 +210,14 @@ export default async function activate(orca) {
   let lastErrorSerial = ''
   const refreshStatus = async () => {
     try {
-      let report
-      try {
-        report = await serviceRequest(key, [])
-      } catch {
-        if (!(await ensureService())) throw new Error('local service unavailable')
-        report = await serviceRequest(key, [])
-      }
+      const report = await fetchReport()
       lastErrorSerial = ''
       const status = formatStatus(report)
       const serial = status.text + '\n' + status.tooltip
       if (serial === lastStatusSerial) return
       lastStatusSerial = serial
       await orca.host.call('statusBar.update', {
-        id: 'today-cost', visible: true, text: status.text, icon: 'bar-chart-3', tone: status.tone, tooltip: status.tooltip
+        id: 'today-cost', visible: true, text: status.text, icon: 'gauge', tone: status.tone, tooltip: status.tooltip, command: 'cost.openPanel'
       }).catch(() => {})
     } catch (error) {
       const message = error?.name === 'AbortError' ? 'request timeout' : (error?.message || String(error))
