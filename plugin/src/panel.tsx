@@ -52,9 +52,26 @@ interface CostSnapshot {
   today: TodayReport
 }
 
+interface PatchStatus {
+  platform: string
+  supported: boolean
+  installed: boolean
+  available: boolean
+  decision: 'allowed' | 'declined' | null
+}
+
+interface PatchActionResult {
+  ok: boolean
+  message: string
+  status: PatchStatus
+}
+
 const snapshotAtom = atom<CostSnapshot | null>(null)
 const refreshingAtom = atom<boolean>(false)
 const errorAtom = atom<string | null>(null)
+const patchStatusAtom = atom<PatchStatus | null>(null)
+const patchBusyAtom = atom<boolean>(false)
+const patchMessageAtom = atom<string | null>(null)
 
 function money(value: number): string {
   const n = Number(value)
@@ -87,8 +104,33 @@ async function requestSnapshot(): Promise<void> {
   }
 }
 
+async function requestPatchStatus(): Promise<void> {
+  try {
+    const status = (await plugin.request('cost.patch.status')) as PatchStatus
+    set(patchStatusAtom, status)
+  } catch {
+    // Ignore patch status errors on older workers.
+  }
+}
+
+async function handlePatchChoice(action: 'allow' | 'decline'): Promise<void> {
+  if (read(patchBusyAtom)) return
+  set(patchBusyAtom, true)
+  set(patchMessageAtom, null)
+  try {
+    const res = (await plugin.request(`cost.patch.${action}`)) as PatchActionResult
+    set(patchStatusAtom, res.status)
+    set(patchMessageAtom, res.message)
+  } catch (err) {
+    set(patchMessageAtom, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(patchBusyAtom, false)
+  }
+}
+
 export function setup(ctx: PanelContext): void {
   void requestSnapshot()
+  void requestPatchStatus()
   const timer = setInterval(() => {
     void requestSnapshot()
   }, 5000)
@@ -103,6 +145,11 @@ export default function CostHudPanel() {
   const snap = read(snapshotAtom)
   const loading = read(refreshingAtom)
   const error = read(errorAtom)
+  const patch = read(patchStatusAtom)
+  const patchBusy = read(patchBusyAtom)
+  const patchMessage = read(patchMessageAtom)
+  const isReapply = Boolean(patch && patch.decision === 'allowed')
+  const showPatchPrompt = Boolean(patch && patch.supported && !patch.installed && patch.available && patch.decision !== 'declined')
   const today = snap?.today
   const breakdown = today?.breakdown ?? []
   const total = today?.costCny ?? 0
@@ -130,6 +177,42 @@ export default function CostHudPanel() {
       {error ? (
         <Callout tone="warning" title="数据加载失败">
           <Text size="xs">{error}</Text>
+        </Callout>
+      ) : null}
+
+      {showPatchPrompt ? (
+        <Card title={isReapply ? '检测到补丁已被 Orca 更新覆盖' : '是否启用聊天界面内联补丁？'}>
+          <Stack gap="xs">
+            <Text size="xs" muted>
+              {isReapply
+                ? '你此前已允许启用聊天界面内联补丁，但当前客户端中未检测到补丁（通常是 Orca 升级覆盖所致）。是否立即重新应用？'
+                : '输入框下方 tok/s · cache · cost 与回复末尾费用需要修改 Orca 客户端文件（会自动备份）。允许后应用，暂不修改则不影响本面板和状态栏。'}
+            </Text>
+            <Row align="center" gap="xs">
+              <Button
+                size="xs"
+                variant="solid"
+                disabled={patchBusy}
+                onPress={() => void handlePatchChoice('allow')}
+              >
+                {patchBusy ? '处理中…' : isReapply ? '重新应用' : '允许修改'}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={patchBusy}
+                onPress={() => void handlePatchChoice('decline')}
+              >
+                {isReapply ? '不再提示' : '暂不修改'}
+              </Button>
+            </Row>
+          </Stack>
+        </Card>
+      ) : null}
+
+      {patchMessage ? (
+        <Callout tone="neutral" title="界面补丁">
+          <Text size="xs">{patchMessage}</Text>
         </Callout>
       ) : null}
 

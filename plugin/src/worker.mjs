@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { ensureLocalKey, HOST, PORT, SERVICE_VERSION } from './service.mjs'
 import { makeUsageServer, refreshRemote, INLINE_PORT } from './inline-server.mjs'
 import { makeHudCompatServer, HUD_PORT } from './hud-compat.mjs'
+import {
+  applyHostPatch,
+  detectPatchStatus,
+  maybePromptOnActivate,
+  saveConsent,
+  showNativeConsentDialog
+} from './host-patch.mjs'
 
 export { makeServer, PORT, HOST } from './service.mjs'
 export { makeUsageServer } from './inline-server.mjs'
@@ -194,6 +201,17 @@ export default async function activate(orca) {
     }
   }
 
+  function publicPatchStatus() {
+    const s = detectPatchStatus()
+    return {
+      platform: s.platform,
+      supported: s.supported,
+      installed: s.installed,
+      available: s.available,
+      decision: s.decision
+    }
+  }
+
   if (orca.commands?.register) {
     orca.commands.register('cost.openPanel', async () => {
       try {
@@ -201,6 +219,25 @@ export default async function activate(orca) {
       } catch {
         // Panel toggle fallback is harmless if host API differs.
       }
+    })
+    orca.commands.register('cost.patch', async () => {
+      const status = detectPatchStatus()
+      if (status.installed) return '聊天界面内联补丁已安装。'
+      if (!status.supported) return `当前平台（${status.platform}）暂不支持自动应用界面补丁。`
+      if (!status.available) {
+        return '未找到本地补丁脚本（host-patch/relaunch.sh 或 setup.mjs）。请克隆完整仓库后手动执行。'
+      }
+      const choice = await showNativeConsentDialog()
+      if (choice === 'allowed') {
+        saveConsent('allowed')
+        const result = await applyHostPatch({ status })
+        return result.message
+      }
+      if (choice === 'declined') {
+        saveConsent('declined')
+        return '已选择暂不修改 Orca 客户端文件。'
+      }
+      return '已取消操作。'
     })
   }
   if (orca.panels?.handle) {
@@ -212,11 +249,24 @@ export default async function activate(orca) {
         throw error
       }
     })
+    orca.panels.handle('cost.patch.status', async () => publicPatchStatus())
+    orca.panels.handle('cost.patch.allow', async () => {
+      const status = detectPatchStatus()
+      saveConsent('allowed')
+      const result = await applyHostPatch({ status })
+      return { ...result, status: publicPatchStatus() }
+    })
+    orca.panels.handle('cost.patch.decline', async () => {
+      saveConsent('declined')
+      return { ok: true, message: '已选择暂不修改 Orca 客户端文件。', status: publicPatchStatus() }
+    })
   }
 
   // Start both halves independently so one failing never hides the other.
   void startInlineServer(orca)
   startHudCompatServer(orca)
+  // Ask once (non-blocking) if the optional client patch is not yet installed.
+  void maybePromptOnActivate(orca)
 
   try {
     key = ensureLocalKey()

@@ -38,22 +38,36 @@
 
 ## 安装
 
-要求：Orca 桌面版（`>= 1.4.300`，插件清单要求）、Node.js 24+（含 `node:sqlite`）、Windows。
+要求：Orca 桌面版（`>= 1.4.300`，插件清单要求）、Node.js 24+（含 `node:sqlite`）。支持 macOS 与 Windows。
 
 ```bash
 # 1) 把插件装入 Orca（先克隆/下载本仓库）
-orca plugin install "<仓库路径>\plugin"
-
-# 2) 安装界面补丁（会备份原 index.html 到 %LOCALAPPDATA%\OrcaUsageSuite\backups）
-node setup.mjs install
-
-# 3) 检查安装状态，必须 installed: true
-node setup.mjs check
+orca plugin install "<仓库路径>/plugin"
 ```
 
-完成后按 `Ctrl+Shift+R` 重载 Orca 界面。Orca 升级覆盖界面补丁后，运行 `repair.cmd`（或 `node setup.mjs install`）再重载即可；`node setup.mjs restore` / `restore.cmd` 可恢复原版界面并卸载插件。
+### 聊天界面内联补丁（可选、弹窗确认）
 
-运行时数据位于 `%LOCALAPPDATA%\OrcaUsageSuite`：
+输入框下方的 `tok/s · cache · cost` 和每条回复末尾的 `cost ¥...` 需要修改 Orca 客户端文件：
+
+- 插件首次启动（且检测到未打补丁、本地存在 `host-patch/` 或 `setup.mjs`）时，会**弹窗询问是否允许修改**；也可以在右侧「消费 HUD」面板的提示卡片或命令面板「管理聊天界面内联补丁（允许/状态）」中随时决定。
+- 选择 **允许修改**：自动备份原文件后应用补丁（macOS 会打开「终端」运行 `host-patch/relaunch.sh` 并重启 Orca；Windows 执行 `setup.mjs install`，完成后按 `Ctrl+Shift+R` 重载）。
+- 选择 **暂不修改**：不改动任何客户端文件，且不会再次弹窗；右侧「消费 HUD」面板与左下角 `今日 ¥...` 状态栏仍可正常使用。
+- 用户选择记录在 `OrcaUsageSuite/patch-consent.json` 中。
+
+如需手动安装 / 修复 / 还原界面补丁：
+
+```bash
+# Windows
+node setup.mjs install
+node setup.mjs check
+node setup.mjs restore
+
+# macOS（请在系统 Terminal.app 执行）
+bash host-patch/relaunch.sh
+bash host-patch/restore.sh
+```
+
+运行时数据位于 macOS `~/Library/Application Support/OrcaUsageSuite` / Windows `%LOCALAPPDATA%\OrcaUsageSuite`：
 
 - `local.key`：本机接口密钥（自动生成，勿外传/勿提交）
 - `config.json`（可选）：`exchangeRate`、`providerMultipliers`、`modelMultipliers`、`remoteHosts`
