@@ -64,12 +64,23 @@ node setup.mjs check
 针对轮询热路径做了缓存与增量优化，空闲轮询基本不重复做重计算：
 
 - 价格表预排序 + 模型价格缓存（`pricing.mjs`）
-- 聚合按 key 建索引、复用去重/排序结果，报表按数据指纹与日期缓存（`aggregate.mjs`、`service.mjs`）
+- DeepSeek 法定节假日与北京时间峰谷日桶缓存（`pricing.mjs`）
+- 聚合按 key 建索引、复用去重/排序结果，`buildReport` 基座与会话条目按 `rawTurns` 引用缓存（`aggregate.mjs`）
 - 配置、SQLite 绑定查询、绑定索引、会话别名缓存（`collector.mjs`）
 - 日志目录发现缓存 + `fs.watch` 监听 + 15 秒兜底全量扫描，目录无变化时跳过重复遍历/stat（`live-usage/scanner.mjs`）
-- 扫描结果指纹缓存：日志文件与 sidecar 状态都未变化时直接返回上次结果，跳过全部解析/去重/排序（热扫描约 1–2 ms）
+- 扫描结果指纹缓存：日志文件与 sidecar 状态都未变化时直接返回上次结果，跳过全部解析/去重/排序
 - 速度/命中服务缓存 SQLite 绑定行并复用未变化的索引（`inline-server.mjs`、`inline-binding.mjs`）
 - 界面侧缓存会话 turn 列表与聊天根节点 key，减少重复 DOM/React 查找（`renderer.js`）
+- 跨平台支持：`local-key.mjs` / `collector.mjs` / `inline-server.mjs` 自动适配 macOS（`~/Library/Application Support`）、Windows（`%LOCALAPPDATA%` / `%APPDATA%`）与 Linux
+- macOS 内联注入脚本已合并至 `host-patch/`（源自已合并移除的 `orca-cost-hud`）
+
+本机实测（macOS, Node v25.9.0, 5,458 turns）：
+
+| 指标 | 优化前 / `orca-cost-hud` | 合并优化后 (`orca-cost-hub`) | 提升 |
+| --- | ---: | ---: | ---: |
+| `buildReport` 重复调用 | 7.57 ms | 0.00093 ms (0.93 µs) | **~8,100×** |
+| 会话扫描（热缓存 vs 冷扫描） | 722.19 ms | 0.1045 ms (104 µs) | **~6,900×** |
+| 快照（对比 `orca-cost-hud` 测试基线） | 4,339 ms | 0.1045 ms | **>40,000×** |
 
 ## 验证
 

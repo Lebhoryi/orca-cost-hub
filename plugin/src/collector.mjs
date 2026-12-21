@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { scanRecentTurns, createFileScanCache } from './live-usage/scanner.mjs'
 import { DEFAULT_CONFIG } from './pricing.mjs'
-import { DATA_DIR, CONFIG_PATH } from './local-key.mjs'
+import { DATA_DIR, CONFIG_PATH, platformAppDataDir } from './local-key.mjs'
 
 export const LOCAL_KEY_DIR = DATA_DIR
 export { CONFIG_PATH }
@@ -113,7 +113,7 @@ export function loadConfig() {
 }
 
 function appDataDir() {
-  return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+  return platformAppDataDir()
 }
 
 function readBindings() {

@@ -7,6 +7,7 @@ import { loadBindingRows, mapSessionsFromRows } from './inline-binding.mjs'
 import { project, validKeys } from './inline-protocol.mjs'
 import { collectRemoteTurns } from './remote.mjs'
 import { loadConfig } from './collector.mjs'
+import { platformAppDataDir } from './local-key.mjs'
 
 let lastScan = 0
 let index
@@ -16,7 +17,7 @@ let remoteLoading = false
 const cache = createFileScanCache()
 const address = '127.0.0.1'
 export const INLINE_PORT = 61235
-const dbPath = join(process.env.APPDATA || '', 'orca', 'agent-session-domain.db')
+const dbPath = join(platformAppDataDir(), 'orca', 'agent-session-domain.db')
 let cachedBindingStamp = ''
 let cachedBindingRows = null
 

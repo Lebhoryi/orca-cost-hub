@@ -21,10 +21,26 @@ function hitRate(cacheRead, input, cacheWrite) {
   return total > 0 ? (Number(cacheRead) || 0) / total * 100 : 0
 }
 
-function dayKey(ms) {
+let cachedDayStart = 0
+let cachedDayEnd = 0
+let cachedDayStr = ''
+
+function dayInfo(ms) {
+  if (ms >= cachedDayStart && ms < cachedDayEnd) {
+    return { startMs: cachedDayStart, endMs: cachedDayEnd, day: cachedDayStr }
+  }
   const d = new Date(ms)
+  d.setHours(0, 0, 0, 0)
+  cachedDayStart = d.getTime()
+  const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)
+  cachedDayEnd = next.getTime()
   const p = n => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  cachedDayStr = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  return { startMs: cachedDayStart, endMs: cachedDayEnd, day: cachedDayStr }
+}
+
+function dayKey(ms) {
+  return dayInfo(ms).day
 }
 
 function agentFamily(provider) {
@@ -204,49 +220,28 @@ export function buildPromptTurns(rawTurns, options = {}) {
   return completed.sort((a, b) => a.at - b.at)
 }
 
-/**
- * Build the public /v1/cost response for the requested composer keys.
- */
-export function buildReport(rawTurns, keys, now = Date.now(), config = {}) {
-  const deduped = new Map()
-  for (const turn of rawTurns) {
-    const previous = deduped.get(turn.id)
-    if (!previous || (turn.endedAt ?? 0) >= (previous.endedAt ?? 0)) deduped.set(turn.id, turn)
-  }
-  const priced = []
-  const keyTurns = new Map()
-  for (const turn of deduped.values()) {
-    const keys = Array.isArray(turn.keys) ? [...new Set(turn.keys.map(k => String(k).toLowerCase()))] : []
-    const item = { ...turn, keys, _cost: priceTurn(turn, config) }
-    priced.push(item)
-    for (const key of keys) {
-      const list = keyTurns.get(key)
-      if (list) list.push(item)
-      else keyTurns.set(key, [item])
-    }
-  }
-  const promptTurns = buildPromptTurns(priced, { deduped: true })
-  const keyPrompts = new Map()
-  for (const turn of promptTurns) {
-    if (turn.complete === false) continue
-    for (const key of turn.keys || []) {
-      const list = keyPrompts.get(key)
-      if (list) list.push(turn)
-      else keyPrompts.set(key, [turn])
-    }
-  }
+const reportBaseCache = new WeakMap()
 
-  const dayStart = new Date(now)
-  dayStart.setHours(0, 0, 0, 0)
-  const startMs = dayStart.getTime()
-  const todayRaw = priced.filter(turn => (turn.endedAt ?? 0) >= startMs && (turn.endedAt ?? 0) <= now)
+function configFingerprint(config) {
+  if (!config || typeof config !== 'object') return ''
+  const rate = config.exchangeRate ?? ''
+  const pm = config.providerMultipliers ? JSON.stringify(config.providerMultipliers) : ''
+  const mm = config.modelMultipliers ? JSON.stringify(config.modelMultipliers) : ''
+  return `${rate}|${pm}|${mm}`
+}
+
+function buildToday(priced, startMs, now, day) {
   const todayTokens = emptyTokens()
   let todayCny = 0
   let todayUsd = 0
   let todayHit = 0
   let todayTotal = 0
+  let todayCount = 0
   const todayGroups = new Map()
-  for (const turn of todayRaw) {
+  for (const turn of priced) {
+    const endedAt = turn.endedAt ?? 0
+    if (endedAt < startMs || endedAt > now) continue
+    todayCount += 1
     addTokens(todayTokens, turn)
     todayCny += turn._cost.costCny
     todayUsd += turn._cost.costUsd
@@ -263,78 +258,153 @@ export function buildReport(rawTurns, keys, now = Date.now(), config = {}) {
     group.priced = group.priced && turn._cost.priced !== false
     group.estimated = group.estimated || turn._cost.estimated === true
   }
+  return {
+    day,
+    costCny: todayCny,
+    costUsd: todayUsd,
+    hitPct: todayTotal > 0 ? todayHit / todayTotal * 100 : 0,
+    turns: todayCount,
+    tokens: todayTokens,
+    breakdown: [...todayGroups.values()].sort((a, b) => b.costCny - a.costCny)
+  }
+}
 
+function buildSessionEntry(keyTurns, keyPrompts, normalized) {
+  const session = zeroSession()
+  const matched = keyTurns.get(normalized) ?? []
+  const groups = new Map()
+  let cacheHit = 0
+  let cacheTotal = 0
+  for (const turn of matched) {
+    const cost = turn._cost
+    session.costCny += cost.costCny
+    addTokens(session.tokens, turn)
+    cacheHit += Number(turn.cacheReadTokens ?? 0)
+    cacheTotal += Number(turn.inputTokens ?? 0) + Number(turn.cacheReadTokens ?? 0) + Number(turn.cacheWriteTokens ?? 0)
+    const provider = String(turn.provider ?? 'unknown').toLowerCase()
+    const model = String(turn.model ?? 'unknown')
+    const label = `${provider}:${model}`
+    let group = groups.get(label)
+    if (!group) {
+      groups.set(label, group = {
+        provider, model, label, costCny: 0, costUsd: 0, calls: 0, priced: true, estimated: false,
+        tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+      })
+    }
+    group.costCny += cost.costCny
+    group.costUsd += cost.costUsd
+    group.calls += 1
+    group.priced = group.priced && cost.priced !== false
+    group.estimated = group.estimated || cost.estimated === true
+    group.tokens.input += Number(turn.inputTokens ?? 0)
+    group.tokens.cacheRead += Number(turn.cacheReadTokens ?? 0)
+    group.tokens.cacheWrite += Number(turn.cacheWriteTokens ?? 0)
+    group.tokens.output += Number(turn.outputTokens ?? 0)
+  }
+  session.hitPct = cacheTotal > 0 ? cacheHit / cacheTotal * 100 : 0
+  session.breakdown = [...groups.values()].sort((a, b) => b.costCny - a.costCny)
+  session.turns = (keyPrompts.get(normalized) ?? []).map(turn => ({
+    id: turn.id,
+    provider: turn.provider,
+    model: turn.model,
+    costCny: turn.costCny,
+    costUsd: turn.costUsd,
+    priced: turn.priced,
+    estimated: turn.estimated,
+    at: turn.at,
+    start: turn.start,
+    input: turn.input,
+    cacheRead: turn.cacheRead,
+    cacheWrite: turn.cacheWrite,
+    output: turn.output,
+    reasoning: turn.reasoning,
+    tokens: turn.tokens,
+    hitPct: turn.hitPct,
+    callCount: turn.callCount,
+    calls: turn.calls
+  }))
+  return session
+}
+
+function getReportBase(rawTurns, now, config) {
+  const { startMs, day } = dayInfo(now)
+  const cfgKey = configFingerprint(config)
+  let base = reportBaseCache.get(rawTurns)
+  if (base && base.length === rawTurns.length && base.cfgKey === cfgKey) {
+    if (base.day !== day || base.maxEndedAt > base.todayAt && now >= base.todayAt) {
+      if (base.day !== day || base.todayAt < base.maxEndedAt) {
+        base.today = buildToday(base.priced, startMs, now, day)
+        base.day = day
+        base.todayAt = now
+      }
+    }
+    return base
+  }
+  const deduped = new Map()
+  for (const turn of rawTurns) {
+    const previous = deduped.get(turn.id)
+    if (!previous || (turn.endedAt ?? 0) >= (previous.endedAt ?? 0)) deduped.set(turn.id, turn)
+  }
+  const priced = []
+  const keyTurns = new Map()
+  let maxEndedAt = 0
+  for (const turn of deduped.values()) {
+    const keys = Array.isArray(turn.keys) ? [...new Set(turn.keys.map(k => String(k).toLowerCase()))] : []
+    const item = { ...turn, keys, _cost: priceTurn(turn, config) }
+    priced.push(item)
+    const endedAt = turn.endedAt ?? 0
+    if (endedAt > maxEndedAt) maxEndedAt = endedAt
+    for (const key of keys) {
+      const list = keyTurns.get(key)
+      if (list) list.push(item)
+      else keyTurns.set(key, [item])
+    }
+  }
+  const promptTurns = buildPromptTurns(priced, { deduped: true })
+  const keyPrompts = new Map()
+  for (const turn of promptTurns) {
+    if (turn.complete === false) continue
+    for (const key of turn.keys || []) {
+      const list = keyPrompts.get(key)
+      if (list) list.push(turn)
+      else keyPrompts.set(key, [turn])
+    }
+  }
+  base = {
+    length: rawTurns.length,
+    cfgKey,
+    priced,
+    keyTurns,
+    keyPrompts,
+    maxEndedAt,
+    day,
+    todayAt: now,
+    today: buildToday(priced, startMs, now, day),
+    sessionCache: new Map()
+  }
+  reportBaseCache.set(rawTurns, base)
+  return base
+}
+
+/**
+ * Build the public /v1/cost response for the requested composer keys.
+ */
+export function buildReport(rawTurns, keys, now = Date.now(), config = {}) {
+  const base = getReportBase(rawTurns, now, config)
   const sessions = Object.create(null)
   for (const requestedKey of keys) {
     const key = String(requestedKey)
     const normalized = key.toLowerCase()
-    const session = zeroSession()
-    const matched = keyTurns.get(normalized) ?? []
-    const groups = new Map()
-    let cacheHit = 0
-    let cacheTotal = 0
-    for (const turn of matched) {
-      const cost = turn._cost
-      session.costCny += cost.costCny
-      addTokens(session.tokens, turn)
-      cacheHit += Number(turn.cacheReadTokens ?? 0)
-      cacheTotal += Number(turn.inputTokens ?? 0) + Number(turn.cacheReadTokens ?? 0) + Number(turn.cacheWriteTokens ?? 0)
-      const provider = String(turn.provider ?? 'unknown').toLowerCase()
-      const model = String(turn.model ?? 'unknown')
-      const label = `${provider}:${model}`
-      let group = groups.get(label)
-      if (!group) {
-        groups.set(label, group = {
-          provider, model, label, costCny: 0, costUsd: 0, calls: 0, priced: true, estimated: false,
-          tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-        })
-      }
-      group.costCny += cost.costCny
-      group.costUsd += cost.costUsd
-      group.calls += 1
-      group.priced = group.priced && cost.priced !== false
-      group.estimated = group.estimated || cost.estimated === true
-      group.tokens.input += Number(turn.inputTokens ?? 0)
-      group.tokens.cacheRead += Number(turn.cacheReadTokens ?? 0)
-      group.tokens.cacheWrite += Number(turn.cacheWriteTokens ?? 0)
-      group.tokens.output += Number(turn.outputTokens ?? 0)
+    let session = base.sessionCache.get(normalized)
+    if (!session) {
+      session = buildSessionEntry(base.keyTurns, base.keyPrompts, normalized)
+      base.sessionCache.set(normalized, session)
     }
-    session.hitPct = cacheTotal > 0 ? cacheHit / cacheTotal * 100 : 0
-    session.breakdown = [...groups.values()].sort((a, b) => b.costCny - a.costCny)
-    session.turns = (keyPrompts.get(normalized) ?? []).map(turn => ({
-        id: turn.id,
-        provider: turn.provider,
-        model: turn.model,
-        costCny: turn.costCny,
-        costUsd: turn.costUsd,
-        priced: turn.priced,
-        estimated: turn.estimated,
-        at: turn.at,
-        start: turn.start,
-        input: turn.input,
-        cacheRead: turn.cacheRead,
-        cacheWrite: turn.cacheWrite,
-        output: turn.output,
-        reasoning: turn.reasoning,
-        tokens: turn.tokens,
-        hitPct: turn.hitPct,
-        callCount: turn.callCount,
-        calls: turn.calls
-      }))
     sessions[key] = session
   }
-
   return {
     now,
-    today: {
-      day: dayKey(now),
-      costCny: todayCny,
-      costUsd: todayUsd,
-      hitPct: todayTotal > 0 ? todayHit / todayTotal * 100 : 0,
-      turns: todayRaw.length,
-      tokens: todayTokens,
-      breakdown: [...todayGroups.values()].sort((a, b) => b.costCny - a.costCny)
-    },
+    today: base.today,
     sessions
   }
 }

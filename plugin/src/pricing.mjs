@@ -29,6 +29,7 @@ const LYNGPT_CNY_PRICES = {
   'gemini-4-argon': { input: 15.4, cacheRead: 0.77, cacheWrite: 15.4, output: 77 },
   'gemini-4-hydrogen': { input: 12.6, cacheRead: 0.77, cacheWrite: 12.6, output: 63 },
   'gemini-4-neon': { input: 25.2, cacheRead: 1.4, cacheWrite: 25.2, output: 126 },
+  'gemini-pro-orchestrator-neon': { input: 25.2, cacheRead: 1.4, cacheWrite: 25.2, output: 126 },
   'gpt-4-turbo': { input: 140, cacheRead: 2.1, cacheWrite: 140, output: 70 },
   'gpt-4.1': { input: 15.4, cacheRead: 3.85, cacheWrite: 15.4, output: 61.6 },
   'gpt-5': { input: 9.625, cacheRead: 0.9625, cacheWrite: 9.625, output: 77 },
@@ -77,21 +78,33 @@ const USD_PRICES = {
   'gpt-5-nano': { input: 0.05, cacheRead: 0.005, cacheWrite: 0.05, output: 0.4 },
   'gemini-2.5-pro': { input: 1.25, cacheRead: 0.31, cacheWrite: 1.25, output: 10 },
   'gemini-2.5-flash': { input: 0.3, cacheRead: 0.075, cacheWrite: 0.3, output: 2.5 },
+  'gemini-helium': { input: 1.5, cacheRead: 0.075, cacheWrite: 1.5, output: 7.5 },
   grok: { input: 3, cacheRead: 0.75, cacheWrite: 3, output: 15 }
 }
+
+// Generic CNY fallbacks merged from orca-cost-hud (only consulted after exact LynGPT/USD entries).
+const FALLBACK_CNY_PRICES = [
+  [/kimi|moonshot/, { input: 4.4, cacheRead: 1.1, cacheWrite: 4.4, output: 18 }],
+  [/glm|zhipu/, { input: 4.4, cacheRead: 0.8, cacheWrite: 4.4, output: 16 }],
+  [/qwen|qwq/, { input: 3, cacheRead: 0.6, cacheWrite: 3, output: 9 }]
+]
+
 // DeepSeek official CNY prices per 1M tokens (api-docs.deepseek.com/zh-cn/quick_start/pricing, checked 2026-12-21).
 // Off-peak rates; peak is exactly 2x. Off-peak is half of peak:
 //   deepseek-flash: cache hit 0.02, cache miss 1, output 4
 //   deepseek-v4-pro: cache hit 0.15, cache miss 4.5, output 13.5
+//   deepseek-v4.1-flash-economy: cache hit 0.016, cache miss 0.8, output 3.2 (Volcano Ark economy tier)
 // Legacy/aliased names (deepseek-v4-flash, deepseek-v4-flash-vision-exp, dated versions, provider suffixes)
 // and the former deepseek-chat/deepseek-reasoner names are billed at the Flash rate.
 const DEEPSEEK_PRICES = {
   flash: { cacheRead: 0.02, cacheMiss: 1, output: 4 },
+  economy: { cacheRead: 0.016, cacheMiss: 0.8, output: 3.2 },
   pro: { cacheRead: 0.15, cacheMiss: 4.5, output: 13.5 }
 }
 
 function deepseekTier(name) {
   if (!name.includes('deepseek')) return null
+  if (/(?:^|[-_.])economy(?:[-_.]|$)/.test(name)) return 'economy'
   if (/(?:^|[-_.])pro(?:[-_.]|$)/.test(name)) return 'pro'
   if (/(?:^|[-_.])flash(?:[-_.]|$)/.test(name)) return 'flash'
   if (/^deepseek-(?:chat|reasoner)(?:[-_.]|$)/.test(name)) return 'flash'
@@ -101,13 +114,52 @@ const TOKENS = ['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning']
 
 export function emptyTokens() { return Object.fromEntries(TOKENS.map(k => [k, 0])) }
 
+// Chinese public holidays (Beijing calendar days) bill at the off-peak rate all day.
+// Source: 国务院办公厅 notices (2026 Mid-Autumn/National Day + 2027).
+const PEAK_HOLIDAYS = new Set([
+  '2026-09-25', '2026-09-26', '2026-09-27',
+  '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04',
+  '2026-10-05', '2026-10-06', '2026-10-07',
+  '2027-01-01', '2027-01-02', '2027-01-03',
+  '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09',
+  '2027-02-10', '2027-02-11', '2027-02-12', '2027-02-13',
+  '2027-04-03', '2027-04-04', '2027-04-05',
+  '2027-05-01', '2027-05-02', '2027-05-03', '2027-05-04', '2027-05-05',
+  '2027-06-09',
+  '2027-09-15',
+  '2027-10-01', '2027-10-02', '2027-10-03', '2027-10-04',
+  '2027-10-05', '2027-10-06', '2027-10-07'
+])
+
+const BJ_OFFSET_MS = 8 * 3600_000
+const MS_PER_DAY = 86_400_000
+const peakDayCache = new Map()
+
+function isOffPeakDay(bjDayIndex) {
+  let cached = peakDayCache.get(bjDayIndex)
+  if (cached !== undefined) return cached
+  const d = new Date(bjDayIndex * MS_PER_DAY)
+  const dow = d.getUTCDay()
+  if (dow === 0 || dow === 6) {
+    cached = true
+  } else {
+    const key = d.toISOString().slice(0, 10)
+    cached = PEAK_HOLIDAYS.has(key)
+  }
+  if (peakDayCache.size >= 1024) peakDayCache.clear()
+  peakDayCache.set(bjDayIndex, cached)
+  return cached
+}
+
 export function isDeepseekPeak(at) {
-  // Official peak: Beijing Mon-Fri 09:00-12:00 and 14:00-18:00 (UTC 01:00-04:00, 06:00-10:00),
-  // weekends off-peak all day. Chinese public holidays are also off-peak but not modeled here.
-  const bjDay = new Date(at + 8 * 3600_000).getUTCDay()
-  if (bjDay === 0 || bjDay === 6) return false
-  const hour = new Date(at).getUTCHours()
-  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10)
+  // Official peak: Beijing Mon-Fri 09:00-12:00 and 14:00-18:00 (UTC 01:00-04:00, 06:00-10:00).
+  // Weekends and Chinese public holidays are off-peak all day.
+  if (!Number.isFinite(at) || at <= 0) return false
+  const bjMs = at + BJ_OFFSET_MS
+  const bjDayIndex = Math.floor(bjMs / MS_PER_DAY)
+  if (isOffPeakDay(bjDayIndex)) return false
+  const hour = Math.floor((bjMs - bjDayIndex * MS_PER_DAY) / 3600_000)
+  return (hour >= 9 && hour < 12) || (hour >= 14 && hour < 18)
 }
 
 const LYNGPT_CNY_ORDERED = Object.entries(LYNGPT_CNY_PRICES).sort((a, b) => b[0].length - a[0].length)
@@ -129,6 +181,7 @@ function computePriceFor(name) {
   const usd = findModelPrice(USD_ORDERED, name)
   if (usd) return { currency: 'USD', tiers: usd, long: usd.long, longThreshold: usd.longThreshold }
   if (/grok[-_.]?(?:3|4|code)/i.test(name)) return { currency: 'USD', tiers: USD_PRICES.grok }
+  for (const [pattern, tiers] of FALLBACK_CNY_PRICES) if (pattern.test(name)) return { currency: 'CNY', tiers }
   return null
 }
 

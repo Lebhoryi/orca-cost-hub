@@ -3,7 +3,19 @@ import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const DATA_DIR = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'OrcaUsageSuite')
+export function platformDataDir(env = process.env, platform = process.platform, home = homedir()) {
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support')
+  if (platform === 'win32') return env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+  return env.XDG_DATA_HOME || join(home, '.local', 'share')
+}
+
+export function platformAppDataDir(env = process.env, platform = process.platform, home = homedir()) {
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support')
+  if (platform === 'win32') return env.APPDATA || join(home, 'AppData', 'Roaming')
+  return env.XDG_CONFIG_HOME || join(home, '.config')
+}
+
+export const DATA_DIR = join(platformDataDir(), 'OrcaUsageSuite')
 export const CONFIG_PATH = join(DATA_DIR, 'config.json')
 export const KEY_PATH = join(DATA_DIR, 'local.key')
 
