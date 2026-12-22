@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureLocalKey, HOST, PORT, SERVICE_VERSION } from './service.mjs'
 import { makeUsageServer, refreshRemote, INLINE_PORT } from './inline-server.mjs'
@@ -96,13 +97,34 @@ async function serviceRequest(key, keys, timeoutMs = 4500) {
   return data
 }
 
+export function resolveServiceExecutable(execPath = process.execPath, env = process.env, platform = process.platform) {
+  const isOrcaRuntime = /orca-runtime(?:\.exe)?$/i.test(execPath)
+  if (!isOrcaRuntime) {
+    return { cmd: execPath, env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }
+  }
+  const exeName = platform === 'win32' ? 'node.exe' : 'node'
+  const candidates = []
+  if (platform !== 'win32') {
+    candidates.push('/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node')
+  }
+  const pathDirs = String(env.PATH || env.Path || '').split(delimiter).filter(Boolean)
+  for (const dir of pathDirs) {
+    candidates.push(join(dir, exeName))
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return { cmd: candidate, env: { ...env } }
+  }
+  return { cmd: exeName, env: { ...env } }
+}
+
 function spawnService() {
   try {
-    const child = spawn(process.execPath, [SERVICE_PATH, '--watch-pid', String(process.ppid)], {
+    const { cmd, env } = resolveServiceExecutable()
+    const child = spawn(cmd, [SERVICE_PATH, '--watch-pid', String(process.ppid)], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+      env
     })
     child.on('error', () => {})
     child.unref()
