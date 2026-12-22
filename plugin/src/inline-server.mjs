@@ -89,7 +89,10 @@ export async function refreshRemote() {
   }
 }
 
-function providerFamily(provider) {
+function providerFamily(provider, id) {
+  // Pi sessions may use a custom model provider name (e.g. a gateway alias),
+  // but Orca's session bindings key them under the 'pi' agent family.
+  if (typeof id === 'string' && id.startsWith('pi:')) return 'pi'
   const p = String(provider ?? '').toLowerCase()
   if (p === 'pi') return 'pi'
   if (p === 'codex' || p === 'openai') return 'codex'
@@ -108,7 +111,7 @@ function sample() {
       const rows = bindingRowsFor(stamp)
       // The shared scanner keeps Pi's original channel name for pricing/breakdown.
       // cost breakdowns; Inline Usage's binding table keys on the agent family.
-      index = mapSessionsFromRows(rows, scanned.turns.map(turn => ({ ...turn, provider: providerFamily(turn.provider) })))
+      index = mapSessionsFromRows(rows, scanned.turns.map(turn => ({ ...turn, provider: providerFamily(turn.provider, turn.id) })))
       lastIndexFingerprint = fingerprint
     }
     lastScan = Date.now()
