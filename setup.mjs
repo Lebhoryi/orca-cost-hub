@@ -32,6 +32,9 @@ const legacyTags = [
   '<script defer src="../../../app.asar.unpacked/out/renderer/inline-usage.js"></script>',
   '<script defer src="../../../app.asar.unpacked/out/renderer/cost-meter.js"></script>'
 ]
+// Optional Orca Usage Statusbar icon patch (orca-usage-statusbar-zh/host-patch/apply-windows.mjs).
+// Keep it intact when this script re-applies the Usage Suite renderer patch.
+const ICON_TAG = '<script id="orca-usage-real-icons" defer src="../../../app.asar.unpacked/out/renderer/usage-icons.js"></script>'
 assert.strictEqual(comment.length, 105, 'Unsupported index.html comment layout')
 assert(suiteTag.length <= comment.length, 'Suite script tag does not fit the CSP comment slot')
 const paddedSuite = suiteTag.padEnd(comment.length)
@@ -47,13 +50,19 @@ function normalize(text) {
     const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     out = out.replace(new RegExp(escaped + '\\s*', 'g'), comment)
   }
+  out = out.split(ICON_TAG).join('')
   return out
 }
 
 const clean = normalize(source)
 assert(digest(clean) === originalHash && clean.includes(comment), 'Unrecognized index.html. No files changed.')
-const patched = clean.replace(comment, paddedSuite)
-assert(Buffer.byteLength(patched) === header['index.html'].size, 'Patched index.html size mismatch')
+const hasIcons = source.includes(ICON_TAG)
+const suitePatched = clean.replace(comment, paddedSuite)
+const patched = hasIcons ? suitePatched.replace('</head>', ICON_TAG + '</head>') : suitePatched
+assert(
+  Buffer.byteLength(patched) === header['index.html'].size + (hasIcons ? Buffer.byteLength(ICON_TAG) : 0),
+  'Patched index.html size mismatch'
+)
 
 const entry = clean.match(/src="\.\/assets\/(index-[\w-]+\.js)"/)?.[1]
 assert(entry && header.assets.files[entry], 'Unsupported Orca layout')
