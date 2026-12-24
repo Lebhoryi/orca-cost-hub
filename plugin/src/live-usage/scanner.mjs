@@ -509,7 +509,9 @@ export function parseCodexLines(lines, meta = {}) {
         out: [],
         itemTool: [],
         pairTool: [],
-        lastTokenAt: null
+        lastTokenAt: null,
+        taskDurationMs: null,
+        taskTtftMs: null
       }
       turns.set(key, turn)
       order.push(key)
@@ -553,6 +555,14 @@ export function parseCodexLines(lines, meta = {}) {
       const turn = turnId ? turns.get(turnId) : null
       if (turn) {
         turn.completedAt = parseTimestampMs(payload.completed_at) ?? at ?? lastEventAt
+        const taskDurationMs = optionalNonNegativeNumber(payload.duration_ms)
+        if (taskDurationMs !== null) {
+          turn.taskDurationMs = taskDurationMs
+        }
+        const taskTtftMs = optionalNonNegativeNumber(payload.time_to_first_token_ms)
+        if (taskTtftMs !== null) {
+          turn.taskTtftMs = taskTtftMs
+        }
         if (turn.outputAtStart !== null && cumulativeOutput > turn.outputAtStart) {
           turn.outputTokens = Math.max(turn.outputTokens, cumulativeOutput - turn.outputAtStart)
         }
@@ -673,17 +683,30 @@ export function parseCodexLines(lines, meta = {}) {
     const thinkMs = unionMs(turn.think)
     const outMs = unionMs(turn.out)
     const toolMs = unionMs(turn.itemTool.length > 0 ? turn.itemTool : turn.pairTool)
-    const decodeMs = thinkMs + outMs
+    const itemDecodeMs = thinkMs + outMs
     const untimedReasoning = turn.reasoningTokens > 0 && thinkMs < MIN_SAMPLE_MS
     const untimedOutput = turn.out.length === 0 && turn.outputTokens - turn.reasoningTokens > 0
-    const hasMeasuredDecode = decodeMs >= MIN_SAMPLE_MS && !untimedReasoning && !untimedOutput
-    const ttftMs =
-      span !== null && (turn.think.length > 0 || turn.out.length > 0)
-        ? Math.max(0, span - decodeMs - toolMs)
+    const hasMeasuredDecode = itemDecodeMs >= MIN_SAMPLE_MS && !untimedReasoning && !untimedOutput
+    const durationMs = turn.taskDurationMs ?? span
+    // Newer Codex logs emit task_complete duration/TTFT plus per-call token counts,
+    // while item_completed windows only cover final prose items (often ~1ms). Prefer
+    // the turn-level measured window when available so tok/s is not null or inflated.
+    const taskDecodeMs =
+      durationMs !== null && turn.taskTtftMs !== null && durationMs > turn.taskTtftMs
+        ? Math.max(0, durationMs - turn.taskTtftMs - toolMs)
         : null
-    // Only report Codex tok/s when item_completed provides a measured decode window;
-    // dividing by a multi-minute turn wall span would produce a misleading rate.
-    const tps = hasMeasuredDecode ? computeDecodeTps(turn.outputTokens, decodeMs) : null
+    const useTaskTiming = taskDecodeMs !== null && taskDecodeMs >= MIN_SAMPLE_MS
+    const decodeMs = useTaskTiming ? taskDecodeMs : itemDecodeMs
+    const ttftMs = useTaskTiming
+      ? turn.taskTtftMs
+      : span !== null && (turn.think.length > 0 || turn.out.length > 0)
+        ? Math.max(0, span - itemDecodeMs - toolMs)
+        : null
+    const tps = useTaskTiming
+      ? computeDecodeTps(turn.outputTokens, taskDecodeMs)
+      : hasMeasuredDecode
+        ? computeDecodeTps(turn.outputTokens, itemDecodeMs)
+        : null
     const { costUsd, costEstimated } = finalizeTurnCost(turn.model ?? model, turn, null)
     results.push({
       id: `codex:${sessionId}:${turn.key}`,
@@ -693,7 +716,7 @@ export function parseCodexLines(lines, meta = {}) {
       tokensPerSecond: tps,
       ttftMs,
       decodeMs: decodeMs > 0 ? decodeMs : null,
-      durationMs: span,
+      durationMs,
       hitPct: computeHitRate(turn.inputTokens, turn.cacheReadTokens, turn.cacheWriteTokens),
       inputTokens: turn.inputTokens,
       outputTokens: turn.outputTokens,
@@ -702,7 +725,7 @@ export function parseCodexLines(lines, meta = {}) {
       reasoningTokens: turn.reasoningTokens,
       costUsd,
       costEstimated,
-      turnComplete: true,
+      turnComplete: turn.completedAt !== null,
       endedAt: end,
       sourceFile
     })

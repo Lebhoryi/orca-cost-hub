@@ -6,7 +6,7 @@ import { buildPromptTurns, buildReport } from '../src/aggregate.mjs'
 import { validateKeys, KEY_PATTERN } from '../src/protocol.mjs'
 import { makeServer, formatStatus } from '../src/worker.mjs'
 import { collectRawData } from '../src/collector.mjs'
-import { parseDshLines, parseHermesLines } from '../src/live-usage/scanner.mjs'
+import { parseCodexLines, parseDshLines, parseHermesLines } from '../src/live-usage/scanner.mjs'
 
 const KEY = 'a'.repeat(64)
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -273,6 +273,79 @@ test('real local smoke produces consistent non-negative cost data', () => {
     assert.ok(session.turns.every(turn => turn.costCny >= 0 && typeof turn.at === 'number'))
   }
   assert.ok(Number.isFinite(buildReport(data.rawTurns, [], Date.now(), data.config).today.costCny))
+})
+
+test('parses Codex task_complete timing for tok/s and keeps in-progress turns incomplete', () => {
+  const lines = [
+    { timestamp: '2026-12-23T09:20:17.118Z', payload: { type: 'task_started', turn_id: 'codex-turn', started_at: 1798017617 } },
+    {
+      timestamp: '2026-12-23T09:20:30.069Z',
+      payload: {
+        type: 'item_completed',
+        turn_id: 'codex-turn',
+        item: { type: 'CommandExecution', id: 'call-1' },
+        started_at_ms: 1798017630069,
+        completed_at_ms: 1798017631000
+      }
+    },
+    {
+      timestamp: '2026-12-23T09:20:30.543Z',
+      payload: {
+        type: 'item_completed',
+        turn_id: 'codex-turn',
+        item: { type: 'AgentMessage', phase: 'commentary' },
+        started_at_ms: 1798017629992,
+        completed_at_ms: 1798017629997
+      }
+    },
+    {
+      timestamp: '2026-12-23T09:21:26.940Z',
+      payload: {
+        type: 'token_count',
+        info: {
+          total_token_usage: { output_tokens: 1000, reasoning_output_tokens: 100 },
+          last_token_usage: { input_tokens: 1000, cached_input_tokens: 800, output_tokens: 1000, reasoning_output_tokens: 100 }
+        }
+      }
+    },
+    {
+      timestamp: '2026-12-23T09:21:26.945Z',
+      payload: {
+        type: 'task_complete',
+        turn_id: 'codex-turn',
+        started_at: 1798017617,
+        completed_at: 1798017686,
+        duration_ms: 70000,
+        time_to_first_token_ms: 10000
+      }
+    }
+  ]
+  const turns = parseCodexLines(lines, { sessionId: 'rollout-test', sourceFile: 'rollout-test.jsonl' })
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0].turnComplete, true)
+  assert.equal(turns[0].durationMs, 70000)
+  assert.equal(turns[0].ttftMs, 10000)
+  assert.equal(turns[0].decodeMs, 59069)
+  assert.ok(Math.abs(turns[0].tokensPerSecond - 1000 / 59.069) < 1e-6)
+  assert.equal(turns[0].hitPct, 80)
+
+  const partial = parseCodexLines([
+    { timestamp: '2026-12-23T09:20:17.118Z', payload: { type: 'task_started', turn_id: 'live', started_at: 1798017617 } },
+    {
+      timestamp: '2026-12-23T09:20:30.543Z',
+      payload: {
+        type: 'token_count',
+        info: {
+          total_token_usage: { output_tokens: 200, reasoning_output_tokens: 0 },
+          last_token_usage: { input_tokens: 5000, cached_input_tokens: 0, output_tokens: 200, reasoning_output_tokens: 0 }
+        }
+      }
+    }
+  ], { sessionId: 'rollout-live', sourceFile: 'rollout-live.jsonl' })
+  assert.equal(partial.length, 1)
+  assert.equal(partial[0].turnComplete, false)
+  assert.equal(partial[0].tokensPerSecond, null)
+  assert.equal(partial[0].hitPct, 0)
 })
 
 test('prices Claude models with official USD rates (including dated ids)', () => {

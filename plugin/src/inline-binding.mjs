@@ -36,6 +36,7 @@ function metricKey(provider, identity) {
 function buildMetricIndex(metrics) {
   const index = Object.create(null)
   for (const turn of metrics) {
+    if (turn?.turnComplete === false) continue
     const key = metricKey(turn?.provider, turn?.sessionId)
     if (!key) continue
     if (!index[key] || (turn.endedAt ?? 0) > (index[key].endedAt ?? 0)) index[key] = turn

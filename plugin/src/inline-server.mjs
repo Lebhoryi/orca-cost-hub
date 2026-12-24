@@ -75,6 +75,7 @@ export async function refreshRemote() {
     turns.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
     const map = Object.create(null)
     for (const turn of turns) {
+      if (turn.turnComplete === false) continue
       for (const key of turn.keys || []) {
         if (typeof key !== 'string') continue
         const lower = key.toLowerCase()
@@ -111,7 +112,10 @@ function sample() {
       const rows = bindingRowsFor(stamp)
       // The shared scanner keeps Pi's original channel name for pricing/breakdown.
       // cost breakdowns; Inline Usage's binding table keys on the agent family.
-      index = mapSessionsFromRows(rows, scanned.turns.map(turn => ({ ...turn, provider: providerFamily(turn.provider, turn.id) })))
+      const completed = scanned.turns
+        .filter(turn => turn.turnComplete !== false)
+        .map(turn => ({ ...turn, provider: providerFamily(turn.provider, turn.id) }))
+      index = mapSessionsFromRows(rows, completed)
       lastIndexFingerprint = fingerprint
     }
     lastScan = Date.now()

@@ -32,6 +32,9 @@ const legacyTags = [
   '<script defer src="../../../app.asar.unpacked/out/renderer/inline-usage.js"></script>',
   '<script defer src="../../../app.asar.unpacked/out/renderer/cost-meter.js"></script>'
 ]
+// Optional Orca Usage Statusbar icon patch (orca-usage-statusbar-zh/host-patch/apply-windows.mjs).
+// Keep it intact when this script re-applies the Usage Suite renderer patch.
+const ICON_TAG = '<script id="orca-usage-real-icons" defer src="../../../app.asar.unpacked/out/renderer/usage-icons.js"></script>'
 assert.strictEqual(comment.length, 105, 'Unsupported index.html comment layout')
 assert(suiteTag.length <= comment.length, 'Suite script tag does not fit the CSP comment slot')
 const paddedSuite = suiteTag.padEnd(comment.length)
@@ -47,13 +50,28 @@ function normalize(text) {
     const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     out = out.replace(new RegExp(escaped + '\\s*', 'g'), comment)
   }
+  out = out.split(ICON_TAG).join('')
   return out
 }
 
 const clean = normalize(source)
 assert(digest(clean) === originalHash && clean.includes(comment), 'Unrecognized index.html. No files changed.')
-const patched = clean.replace(comment, paddedSuite)
-assert(Buffer.byteLength(patched) === header['index.html'].size, 'Patched index.html size mismatch')
+const hasIcons = source.includes(ICON_TAG)
+const suitePatched = clean.replace(comment, paddedSuite)
+const withIcon = hasIcons ? suitePatched.replace('</head>', ICON_TAG + '</head>') : suitePatched
+// app.asar marks out/renderer/index.html as unpacked with a fixed `size`; Electron
+// reads only that many bytes from app.asar.unpacked, so the patched file must stay
+// byte-for-byte the same length. Minify when the icon tag pushes it over, then pad.
+function fitIndexHtml(text, size) {
+  let out = text
+  if (Buffer.byteLength(out) > size) out = out.replace(/>\s+</g, '><').replace(/\n\s*/g, '')
+  const len = Buffer.byteLength(out)
+  assert(len <= size, `Patched index.html (${len} bytes) exceeds the ${size}-byte slot in app.asar`)
+  if (len < size) out = out.replace('</html>', ' '.repeat(size - len) + '</html>')
+  assert.equal(Buffer.byteLength(out), size)
+  return out
+}
+const patched = fitIndexHtml(withIcon, header['index.html'].size)
 
 const entry = clean.match(/src="\.\/assets\/(index-[\w-]+\.js)"/)?.[1]
 assert(entry && header.assets.files[entry], 'Unsupported Orca layout')

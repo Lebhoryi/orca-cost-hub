@@ -13,7 +13,7 @@ export { ensureLocalKey }
 
 export const PORT = 61236
 export const HOST = '127.0.0.1'
-export const SERVICE_VERSION = '2026-12-21.3'
+export const SERVICE_VERSION = '2026-12-24.2'
 
 const RAW_CACHE_MS = 700
 const REMOTE_REFRESH_MS = 10_000
