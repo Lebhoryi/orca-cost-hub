@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -147,4 +147,46 @@ test('maybePromptOnActivate auto re-applies on Windows when already allowed', as
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('Windows patch status detects a stale injected renderer bundle', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orca-cost-hub-stale-renderer-'))
+  try {
+    const rendererDir = join(dir, 'Programs', 'orca', 'resources', 'app.asar.unpacked', 'out', 'renderer')
+    const pluginDir = join(dir, 'plugin')
+    const keyPath = join(dir, 'local.key')
+    mkdirSync(rendererDir, { recursive: true })
+    mkdirSync(pluginDir, { recursive: true })
+    const key = 'b'.repeat(64)
+    writeFileSync(keyPath, key)
+    writeFileSync(join(pluginDir, 'setup.mjs'), '// setup\n')
+    writeFileSync(join(pluginDir, 'renderer.js'), "const key = '__INSTALL_KEY__'\n")
+    writeFileSync(join(rendererDir, 'index.html'), '<script defer src="../../../app.asar.unpacked/out/renderer/usage-suite.js"></script>')
+    writeFileSync(join(rendererDir, 'usage-suite.js'), 'stale old renderer')
+
+    const options = {
+      platform: 'win32',
+      env: { LOCALAPPDATA: dir },
+      repoRoot: join(dir, 'repo'),
+      pluginDir,
+      keyPath,
+      consentPath: join(dir, 'patch-consent.json')
+    }
+    const stale = detectPatchStatus(options)
+    assert.equal(stale.installed, false)
+    assert.equal(stale.available, true)
+    assert.equal(stale.scriptPath, join(pluginDir, 'setup.mjs'))
+
+    writeFileSync(join(rendererDir, 'usage-suite.js'), `const key = '${key}'\n`)
+    const fresh = detectPatchStatus(options)
+    assert.equal(fresh.installed, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('plugin bundle keeps the Windows patch installer and renderer in sync', () => {
+  const root = join(import.meta.dirname, '..')
+  assert.equal(readFileSync(join(root, 'setup.mjs'), 'utf8'), readFileSync(join(root, 'plugin', 'setup.mjs'), 'utf8'))
+  assert.equal(readFileSync(join(root, 'renderer.js'), 'utf8'), readFileSync(join(root, 'plugin', 'renderer.js'), 'utf8'))
 })

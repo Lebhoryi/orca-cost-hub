@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFile, spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DATA_DIR } from './local-key.mjs'
+import { DATA_DIR, KEY_PATH } from './local-key.mjs'
 
 export const CONSENT_PATH = join(DATA_DIR, 'patch-consent.json')
 const PLUGIN_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -79,17 +79,34 @@ export function detectPatchStatus(options = {}) {
 
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA || ''
+    const pluginDir = options.pluginDir ?? PLUGIN_DIR
     const indexPath = join(localAppData, 'Programs', 'orca', 'resources', 'app.asar.unpacked', 'out', 'renderer', 'index.html')
     let installed = false
     try {
       if (existsSync(indexPath)) {
         const html = readFileSync(indexPath, 'utf8')
         installed = html.includes('usage-suite.js')
+        if (installed) {
+          // The injected bundle must also match this plugin version and key;
+          // otherwise an old renderer script survived a plugin update.
+          const suiteScript = join(indexPath, '..', 'usage-suite.js')
+          const rendererPath = [join(pluginDir, 'renderer.js'), join(repoRoot, 'renderer.js')].find(existsSync)
+          const keyPath = options.keyPath ?? KEY_PATH
+          if (!existsSync(suiteScript)) {
+            installed = false
+          } else if (rendererPath && existsSync(keyPath)) {
+            const key = readFileSync(keyPath, 'utf8').trim()
+            if (/^[a-f0-9]{64}$/.test(key)) {
+              const expected = readFileSync(rendererPath, 'utf8').replaceAll('__INSTALL_KEY__', key)
+              if (readFileSync(suiteScript, 'utf8') !== expected) installed = false
+            }
+          }
+        }
       }
     } catch {
       installed = false
     }
-    const scriptPath = join(repoRoot, 'setup.mjs')
+    const scriptPath = [join(pluginDir, 'setup.mjs'), join(repoRoot, 'setup.mjs')].find(existsSync) ?? join(repoRoot, 'setup.mjs')
     const available = existsSync(scriptPath)
     return { platform, supported: true, installed, available, decision, scriptPath, indexPath }
   }
@@ -146,7 +163,7 @@ export function applyHostPatch(options = {}) {
         {
           timeout: 30_000,
           windowsHide: true,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ELECTRON_NO_ASAR: '1' }
         },
         (error, stdout, stderr) => {
           if (error) {

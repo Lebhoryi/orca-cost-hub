@@ -14,6 +14,11 @@ let index
 let lastIndexFingerprint = ''
 let remoteMetrics = Object.create(null)
 let remoteLoading = false
+let lastUsageRequestAt = 0
+
+export function getLastUsageRequestAt() {
+  return lastUsageRequestAt
+}
 const cache = createFileScanCache()
 const address = '127.0.0.1'
 export const INLINE_PORT = 61235
@@ -140,6 +145,7 @@ export function makeUsageServer(key, getIndex = sample, localPort = INLINE_PORT)
       return end(204)
     }
     if (req.method !== 'POST' || req.headers['x-inline-usage'] !== key) return end(403)
+    lastUsageRequestAt = Date.now()
     let keys
     try {
       let body = ''

@@ -6,6 +6,11 @@ import { Script } from 'node:vm'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 
+// When spawned by Orca's plugin host via ELECTRON_RUN_AS_NODE, Electron's
+// patched fs treats app.asar as an archive mount. Disable that interception so
+// the raw archive header can be read like plain Node does.
+process.noAsar = true
+
 const root = dirname(fileURLToPath(import.meta.url))
 const localAppData = process.env.LOCALAPPDATA
 const base = join(localAppData, 'OrcaUsageSuite')

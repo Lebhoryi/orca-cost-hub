@@ -36,8 +36,8 @@
 | `plugin/src/inline-server.mjs` | worker 内置会话速度/命中服务（61235） |
 | `plugin/src/collector.mjs`、`aggregate.mjs`、`pricing.mjs` | 会话采集、费用聚合、价格与倍率 |
 | `plugin/src/live-usage/` | 本地会话扫描器（来自 apple-ouyang 的 MIT live-usage，许可证见目录内 LICENSE） |
-| `renderer.js` | 注入到 Orca renderer 的界面脚本（输入框下方 + 回复末尾费用） |
-| `setup.mjs`、`repair.cmd`、`restore.cmd` | 界面补丁安装 / 修复 / 还原 |
+| `renderer.js` | 注入到 Orca renderer 的界面脚本（输入框下方 + 回复末尾费用；`plugin/renderer.js` 为随插件分发的同步副本） |
+| `setup.mjs`、`repair.cmd`、`restore.cmd` | 界面补丁安装 / 修复 / 还原（`plugin/setup.mjs` 为随插件分发的同步副本） |
 | `test/`、`plugin/test/` | 单元测试与冒烟测试 |
 
 `legacy/` 是早期两个独立插件（Inline Usage / Orca Cost Meter）的本地只读参考，不纳入 Git 仓库。
@@ -56,11 +56,11 @@ orca plugin install "<仓库路径>/plugin"
 输入框下方的 `tok/s · cache · cost` 和每条回复末尾的 `cost ¥...` 需要修改 Orca 客户端文件：
 
 - 插件首次启动（且检测到未打补丁、本地存在 `host-patch/` 或 `setup.mjs`）时，会**弹窗询问是否允许修改**；也可以在右侧「消费 HUD」面板的提示卡片或命令面板「管理聊天界面内联补丁（允许/状态）」中随时决定。
-- 选择 **允许修改**：自动备份原文件后应用补丁（macOS 会打开「终端」运行 `host-patch/relaunch.sh` 并重启 Orca；Windows 执行 `setup.mjs install`，完成后按 `Ctrl+Shift+R` 重载）。
+- 选择 **允许修改**：自动备份原文件后应用补丁（macOS 会打开「终端」运行 `host-patch/relaunch.sh` 并重启 Orca；Windows 执行插件内置的 `setup.mjs install`）。之后 Orca 更新覆盖 `index.html` 或插件升级了 `renderer.js` 时，worker 每 15 秒检查并自动重新打补丁；若当前窗口加载的是未打补丁的旧页面，会自动发送 `Ctrl+Shift+R` 重载。
 - 选择 **暂不修改**：不改动任何客户端文件，且不会再次弹窗；右侧「消费 HUD」面板与左下角 `今日 ¥...` 状态栏仍可正常使用。
 - 用户选择记录在 `OrcaUsageSuite/patch-consent.json` 中。
 
-> **目录安装说明**：通过 Orca 社区目录（`source.path: "plugin"`）安装时，只会拉取 `plugin/` 子目录（包含右侧「消费 HUD」面板与左下角 `今日 ¥...` 状态栏，完整可用且不会弹窗）。如需启用聊天界面内联补丁，请完整克隆本仓库后运行安装或补丁脚本。
+> **目录安装说明**：通过 Orca 社区目录（`source.path: "plugin"`）安装时，只会拉取 `plugin/` 子目录；其中已内置 `setup.mjs` 与 `renderer.js`，因此右侧「消费 HUD」面板、左下角 `今日 ¥...` 状态栏和聊天界面内联补丁的自动更新都可独立工作。
 
 如需手动安装 / 修复 / 还原界面补丁：
 

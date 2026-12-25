@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureLocalKey, HOST, PORT, SERVICE_VERSION } from './service.mjs'
-import { makeUsageServer, refreshRemote, INLINE_PORT } from './inline-server.mjs'
+import { makeUsageServer, refreshRemote, INLINE_PORT, getLastUsageRequestAt } from './inline-server.mjs'
 import { makeHudCompatServer, HUD_PORT } from './hud-compat.mjs'
 import {
   applyHostPatch,
@@ -17,6 +17,8 @@ export { makeUsageServer } from './inline-server.mjs'
 export { ensureLocalKey } from './service.mjs'
 
 const STATUS_INTERVAL_MS = 15_000
+const PATCH_WATCH_INTERVAL_MS = 15_000
+const RELOAD_CHECK_DELAY_MS = 6000
 const SERVICE_PATH = join(dirname(fileURLToPath(import.meta.url)), 'service.mjs')
 const SPAWN_COOLDOWN_MS = 2500
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -25,8 +27,129 @@ let activeTimer = null
 let remoteTimer = null
 let inlineServer = null
 let hudCompatServer = null
+let patchWatchTimer = null
+let patchReloadTimer = null
+let patchBusy = false
 let lastSpawnAt = 0
 let ensuredOnce = false
+
+function reloadOrcaWindow() {
+  if (process.platform !== 'win32') return Promise.resolve('unsupported-platform')
+  // WScript.Shell AppActivate/SendKeys returns success even when the keys never
+  // reach the Orca window. Bring Orca to the foreground explicitly, verify it is
+  // really the foreground window, send Ctrl+Shift+R via keybd_event and then
+  // restore the previous foreground window.
+  const script = `$ErrorActionPreference = 'SilentlyContinue'
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OrcaReloadKey {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+$prev = [OrcaReloadKey]::GetForegroundWindow()
+$p = Get-Process Orca | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $p) { Write-Output 'no-window'; exit 0 }
+$h = $p.MainWindowHandle
+[OrcaReloadKey]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+[OrcaReloadKey]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+[OrcaReloadKey]::ShowWindow($h, 9) | Out-Null
+[OrcaReloadKey]::SetForegroundWindow($h) | Out-Null
+Start-Sleep -Milliseconds 250
+if ([OrcaReloadKey]::GetForegroundWindow() -ne $h) { Write-Output 'focus-failed'; exit 0 }
+[OrcaReloadKey]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+[OrcaReloadKey]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)
+[OrcaReloadKey]::keybd_event(0x52, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 60
+[OrcaReloadKey]::keybd_event(0x52, 0, 2, [UIntPtr]::Zero)
+[OrcaReloadKey]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
+[OrcaReloadKey]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 250
+if ($prev -ne [IntPtr]::Zero -and $prev -ne $h) { [OrcaReloadKey]::SetForegroundWindow($prev) | Out-Null }
+Write-Output 'sent'`
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      timeout: 12_000, windowsHide: true
+    }, (error, stdout) => {
+      if (error) resolve('error: ' + (error.message || String(error)))
+      else resolve(String(stdout || '').trim() || 'unknown')
+    })
+  })
+}
+
+async function reloadRendererAndVerify(orca, appliedAt) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const baseline = Date.now()
+    const result = await reloadOrcaWindow()
+    orca.log?.(`[usage-suite] renderer auto reload attempt ${attempt}: ${result}`)
+    if (result !== 'sent') {
+      if (result === 'unsupported-platform' || result === 'no-window') return false
+      await sleep(1500)
+      continue
+    }
+    await sleep(4000)
+    if (getLastUsageRequestAt() >= baseline - 500) {
+      orca.log?.('[usage-suite] renderer reload confirmed; inline usage is polling')
+      return true
+    }
+    // The reload was sent but no chat composer is mounted right now (the user
+    // may be on another view); don't reload twice, just nudge once.
+    break
+  }
+  if (getLastUsageRequestAt() >= appliedAt - 500) return true
+  orca.log?.('[usage-suite] renderer auto reload unconfirmed')
+  try {
+    await orca.host?.call?.('notifications.show', {
+      title: 'Orca Cost Hub 界面补丁已更新',
+      body: '聊天界面内联费用尚未刷新时，请按 Ctrl+Shift+R 重载 Orca 界面。'
+    })
+  } catch {}
+  return false
+}
+
+function scheduleRendererReload(orca, appliedAt) {
+  if (patchReloadTimer) return
+  patchReloadTimer = setTimeout(async () => {
+    patchReloadTimer = null
+    try {
+      if (getLastUsageRequestAt() >= appliedAt - 500) {
+        orca.log?.('[usage-suite] renderer already loaded patched bundle')
+        return
+      }
+      await reloadRendererAndVerify(orca, appliedAt)
+    } catch (error) {
+      orca.log?.(`[usage-suite] renderer auto reload failed: ${error?.message || String(error)}`)
+    }
+  }, RELOAD_CHECK_DELAY_MS)
+  patchReloadTimer.unref?.()
+}
+
+async function autoApplyPatch(orca, source) {
+  if (patchBusy) return
+  patchBusy = true
+  try {
+    const status = detectPatchStatus()
+    if (status.installed || !status.supported || !status.available || status.decision !== 'allowed') return
+    const appliedAt = Date.now()
+    const result = await applyHostPatch({ status })
+    orca.log?.(`[usage-suite] auto re-applied host patch (${source}): ${result.message}`)
+    if (result.ok && !result.alreadyInstalled) scheduleRendererReload(orca, appliedAt)
+  } catch (error) {
+    orca.log?.(`[usage-suite] auto patch failed: ${error?.message || String(error)}`)
+  } finally {
+    patchBusy = false
+  }
+}
+
+function startPatchWatch(orca) {
+  if (patchWatchTimer) return
+  void autoApplyPatch(orca, 'watch-start')
+  patchWatchTimer = setInterval(() => { void autoApplyPatch(orca, 'watch') }, PATCH_WATCH_INTERVAL_MS)
+  patchWatchTimer.unref?.()
+}
 
 function formatMoney(value, digits = 2) {
   const n = Number(value)
@@ -230,7 +353,9 @@ export default async function activate(orca) {
       const choice = await showNativeConsentDialog()
       if (choice === 'allowed') {
         saveConsent('allowed')
+        const appliedAt = Date.now()
         const result = await applyHostPatch({ status })
+        if (result.ok && !result.alreadyInstalled) scheduleRendererReload(orca, appliedAt)
         return result.message
       }
       if (choice === 'declined') {
@@ -253,7 +378,9 @@ export default async function activate(orca) {
     orca.panels.handle('cost.patch.allow', async () => {
       const status = detectPatchStatus()
       saveConsent('allowed')
+      const appliedAt = Date.now()
       const result = await applyHostPatch({ status })
+      if (result.ok && !result.alreadyInstalled) scheduleRendererReload(orca, appliedAt)
       return { ...result, status: publicPatchStatus() }
     })
     orca.panels.handle('cost.patch.decline', async () => {
@@ -266,7 +393,13 @@ export default async function activate(orca) {
   void startInlineServer(orca)
   startHudCompatServer(orca)
   // Ask once (non-blocking) if the optional client patch is not yet installed.
-  void maybePromptOnActivate(orca)
+  // Once allowed, keep watching so an Orca update that overwrites the renderer
+  // patch is repaired automatically without waiting for the next launch.
+  void maybePromptOnActivate(orca).then(result => {
+    if (result?.autoReapplied && result.result?.ok && !result.result?.alreadyInstalled) {
+      scheduleRendererReload(orca, Date.now())
+    }
+  }).finally(() => { startPatchWatch(orca) })
 
   try {
     key = ensureLocalKey()
@@ -319,6 +452,14 @@ export function deactivate() {
   if (activeTimer) {
     clearInterval(activeTimer)
     activeTimer = null
+  }
+  if (patchWatchTimer) {
+    clearInterval(patchWatchTimer)
+    patchWatchTimer = null
+  }
+  if (patchReloadTimer) {
+    clearTimeout(patchReloadTimer)
+    patchReloadTimer = null
   }
   if (remoteTimer) {
     clearInterval(remoteTimer)

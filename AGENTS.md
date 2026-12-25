@@ -11,7 +11,7 @@
 | 运行时数据 | macOS: `~/Library/Application Support/OrcaUsageSuite` · Windows: `%LOCALAPPDATA%\OrcaUsageSuite` |
 | Orca 会话库 | macOS: `~/Library/Application Support/orca/agent-session-domain.db` · Windows: `%APPDATA%\orca\agent-session-domain.db` |
 | 本地服务端口 | `127.0.0.1:61236/v1/cost`（独立 `service.mjs`，需 `X-Cost-Meter`）· `127.0.0.1:61235/v1/usage`（worker 内置，需 `X-Inline-Usage`，请求/响应均为 JSON 数组）· `127.0.0.1:47823/cost?session=<uuid>`（`hud-compat.mjs`，兼容 macOS `app.asar` 内联 `cost-hud.js`） |
-| 渲染补丁 | macOS: `host-patch/`（`cost-hud.js` `v3.5.1`，内联注入 `app.asar`）· Windows: `setup.mjs` + `renderer.js` |
+| 渲染补丁 | macOS: `host-patch/`（`cost-hud.js` `v3.5.1`，内联注入 `app.asar`）· Windows: `setup.mjs` + `renderer.js`（`plugin/` 内保留同步副本用于更新后自动重打） |
 
 代码地图：
 - 定价与节假日：`plugin/src/pricing.mjs`（默认全部按官网价：DeepSeek 官方 CNY + `PEAK_HOLIDAYS` + 其他模型官方 USD × `exchangeRate`）
